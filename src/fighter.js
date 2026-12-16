@@ -4,6 +4,7 @@ import { MOVES } from './moves.js';
 import { CLASSES, abilitiesOf } from './classes.js';
 import { ABILITIES } from './abilities.js';
 import { BASE_MODS } from './tree.js';
+import { Looks } from './looks.js';
 
 export { MOVES };
 
@@ -81,8 +82,14 @@ export class Fighter {
     this.hidden = 0; this.buffT = 0; this.ambushT = 0; this.counterT = 0; this.counterFoe = null;
     this.fadeA = 1; this.local = false; this.ropeTo = null; this.scale = 1;
     this.safeT = 0; this.tellT = 0; this.noBreak = false; // safeT: can't be hit (getting up, Break). tellT: attack windup glow
+    // skill-tree perks and the status effects they cause
+    this.perks = new Set();
+    this.burnT = 0; this.stunT = 0; this.markT = 0; this.blindT = 0; this.boomT = 0; this.boomBy = null; this.bowlT = 0; this.bowlBy = null;
+    this.phoenixUsed = false; this.risen = false; this.quakeCd = 0; this.counterCd = 0; this.counterMove = null;
+    this.stretchK = 1; this.typeScale = 1; this.perkScale = 1; this.avatarT = 0;
     this.cur = P.guard.slice(); this.tgt = P.guard.slice();
     this.build(scene, color, accent);
+    this.looks = new Looks(this);
     this.setClass(cls || CLASSES.brawler);
   }
 
@@ -188,7 +195,10 @@ export class Fighter {
   }
 
   // bigger or smaller fighters (wave enemies)
-  setScale(k) {
+  setScale(k) { this.typeScale = k; this.applyScale(); }
+  // overall size: the wave enemy type, Giant (tree) and Avatar (a timed transformation)
+  applyScale() {
+    const k = this.typeScale * this.perkScale * (this.avatarT > 0 ? 1.45 : 1);
     this.scale = k;
     this.root.scale.setScalar(k);
     this.r = 0.4 * k; this.h = 2 * k;
@@ -196,9 +206,11 @@ export class Fighter {
 
   // weapons, shield, helm, fist wraps
   buildGear(kind) {
+    if (this.looks) { this.looks.clear(); this.looks.reset(); }
     for (const p of this.gearParts) p.parent && p.parent.remove(p);
     this.gearParts = [];
     this.bladeBase = this.bladeTip = null;
+    this.shieldMesh = this.bladeMesh = this.bladeGroup = this.crestMesh = null;
     const add = (parent, obj) => { parent.add(obj); this.gearParts.push(obj); return obj; };
     const hand = (r, m) => {
       for (const h of [this.handL, this.handR]) {
@@ -216,6 +228,7 @@ export class Fighter {
       const bl = inked(`bld${len}_${wid}`, () => new THREE.BoxGeometry(0.03, len, wid), `bldO${len}_${wid}`, () => new THREE.BoxGeometry(0.075, len + 0.05, wid + 0.05), STEEL);
       bl.position.y = -0.14 - len / 2;
       g.add(handle, cross, bl);
+      this.bladeGroup = g; this.bladeMesh = bl.children[1];
       this.bladeBase = new THREE.Object3D(); this.bladeBase.position.y = -0.2; g.add(this.bladeBase);
       this.bladeTip = new THREE.Object3D(); this.bladeTip.position.y = -0.14 - len; g.add(this.bladeTip);
       add(this.handR, g);
@@ -251,6 +264,7 @@ export class Fighter {
       const boss = new THREE.Mesh(geo('boss', () => new THREE.SphereGeometry(0.08, 10, 8)), this.mat);
       boss.position.y = 0.04; sh.add(boss);
       add(this.elbL, sh);
+      this.shieldMesh = sh;
       // helm with a visor slit instead of the headband
       this.band.visible = false;
       const helm = inked('helm', () => new THREE.SphereGeometry(0.245, 18, 10, 0, TAU, 0, Math.PI * 0.56),
@@ -261,6 +275,7 @@ export class Fighter {
       const crest = inked('crest', () => new THREE.BoxGeometry(0.04, 0.12, 0.3), 'crestO', () => new THREE.BoxGeometry(0.09, 0.17, 0.35), this.mat);
       crest.position.set(0, 0.47, -0.02);
       add(this.neck, helm); add(this.neck, slit); add(this.neck, crest);
+      this.crestMesh = crest.children[1];
     }
   }
 
@@ -281,6 +296,10 @@ export class Fighter {
     if (changed) { this.cd = [0, 0]; this.ult = 0; }
     if (this.state === 'skill') this.setState('move');
     if (changed) this.buildGear(cls.gear);
+    this.perks = build && build.perks ? build.perks : new Set();
+    this.perkScale = this.perks.has('b_giant') ? 1.2 : 1;
+    this.applyScale();
+    this.looks.set(this.perks);
   }
 
   // damage multiplier for my hit on target (level, tree, buffs)
@@ -291,6 +310,7 @@ export class Fighter {
     if (this.ambushT > 0) { k += 0.4; this.ambushT = 0; }
     if (this.mods.execute && target && target.hp < target.maxHp * 0.3) k += 0.25;
     if (this.mods.momentum && target) k += Math.min(0.2, 0.04 * target.comboHits);
+    if (target && target.markT > 0) k += 0.3;
     return k * (this.dmgMul || 1);
   }
 
@@ -338,6 +358,12 @@ export class Fighter {
     this.wallLock -= dt; this.st += dt; this.jumpT += dt; this.iframes -= dt; this.guardT += dt;
     this.chaseT -= dt; this.lastHitT += dt; this.climbT -= dt; this.slideT -= dt;
     if (this.state !== 'skill') this.invuln -= dt;
+    this.quakeCd -= dt; this.counterCd -= dt; this.stunT -= dt; this.markT -= dt; this.blindT -= dt; this.boomT -= dt; this.bowlT -= dt;
+    if (this.burnT > 0) {
+      this.burnT -= dt;
+      if (this.burnHurts && !this.ko) this.hp = Math.max(1, this.hp - 3 * dt);
+    }
+    if (this.avatarT > 0 && (this.avatarT -= dt) <= 0) this.applyScale();
     this.cd[0] = Math.max(0, this.cd[0] - dt); this.cd[1] = Math.max(0, this.cd[1] - dt);
     this.hidden -= dt; this.buffT -= dt; this.ambushT -= dt; this.safeT -= dt; this.tellT -= dt;
     if (this.shieldMax && this.shield < this.shieldMax && (this.shieldRegenT -= dt) <= 0) this.shield = Math.min(this.shieldMax, this.shield + this.shieldMax * 0.5 * dt);
@@ -347,7 +373,8 @@ export class Fighter {
     if (this.counterT > 0 && (this.counterT -= dt) <= 0 && this.counterFoe) {
       const cf = this.counterFoe;
       this.counterFoe = null;
-      if ((this.state === 'guard' || this.state === 'blockstun' || this.state === 'move') && cf.hittable()) this.startAttack('riposte', cf, game);
+      if ((this.state === 'guard' || this.state === 'blockstun' || this.state === 'move') && cf.hittable()) this.startAttack(this.counterMove || 'riposte', cf, game);
+      this.counterMove = null;
     }
 
     // Break: a ready skill gets you out of being hit (on a double cooldown)
@@ -382,13 +409,14 @@ export class Fighter {
         break;
       case 'down':
         this.friction(dt, 6);
-        if (!this.ko && this.st > 0.75) this.setState('getup');
+        if (!this.ko && this.st > 0.75 && this.stunT <= 0) this.setState('getup');
         break;
       case 'getup':
         if (this.st > 0.35) { this.setState('move'); this.safeT = Math.max(this.safeT, 0.6); }
         break;
     }
     if (this.state !== 'mantle' && this.state !== 'grabbed' && !(this.state === 'skill' && this.skill && this.skill.noPhys)) this.physics(dt, world, game);
+    if (this.perks.size || this.bowlT > 0) game.perks?.update(this, dt);
     this.animate(dt);
   }
 
@@ -684,22 +712,22 @@ export class Fighter {
   }
 
   // hit test with a sphere in front of the fighter, using a move's hit data
-  strikeSphere(foe, game, name, reach, h, r) {
+  strikeSphere(foe, game, name, reach, h, r, ex) {
     const m = MOVES[name], d = this.dir;
     if (!foe || !foe.hittable()) return null;
     const k = this.scale;
     const hx = this.pos.x + d.x * reach * k, hy = this.pos.y + h * k, hz = this.pos.z + d.z * reach * k;
     if (foe.hurtDist(hx, hy, hz) >= (r ?? m.r) * Math.sqrt(k) + 0.42 * foe.scale) return null;
     if (foe.iframes > 0) { game.onDodge?.(foe, this); return 'dodge'; }
-    return game.onHit(this, foe, m, hx, hy, hz);
+    return game.onHit(this, foe, m, hx, hy, hz, ex);
   }
 
   // a hit that already connected by the ability's own rule (area blasts, flurries, throws)
-  hitDirect(foe, game, name, force = false) {
+  hitDirect(foe, game, name, force = false, ex) {
     const m = MOVES[name];
     if (!foe || (!force && !foe.hittable())) return null;
     if (!force && foe.iframes > 0) { game.onDodge?.(foe, this); return 'dodge'; }
-    return game.onHit(this, foe, m, foe.pos.x, foe.pos.y + 1.1, foe.pos.z);
+    return game.onHit(this, foe, m, foe.pos.x, foe.pos.y + 1.1 * foe.scale, foe.pos.z, ex);
   }
 
   // ---------- grabs ----------
@@ -711,8 +739,10 @@ export class Fighter {
     this.grounded = false; this.flipT = -1;
   }
   holdAt(x, y, z, yaw) {
-    if (this.puppetMode || !this.grab) return;
+    if (this.puppetMode) { this.onRemoteHold?.(x, y, z, yaw); return; }
+    if (!this.grab) return;
     this.grab.x = x; this.grab.y = y; this.grab.z = z;
+    this.grab.t = Math.max(this.grab.t, 0.35); // still being held: long holds (Giant Swing, Piledriver) don't slip
     this.yaw = yaw + Math.PI / 2;
   }
   sGrabbed(dt) {
@@ -765,7 +795,10 @@ export class Fighter {
       if (m.slam) this.vel.y = 2;
       else if (!prev) this.vel.y = Math.max(this.vel.y, 1.5);
     }
+    // Unstoppable: the dash attack plows on through everyone in its way
+    if (isDash && this.perks.has('b_unstop')) { this.atk.pierce = true; this.lunge = Math.max(this.lunge, m.lunge * 0.8) * 1.25; this.atk.ex = { kb: [20, 4], ln: 1 }; }
     game.sfx('swing', m.launch ? 1 : 0.6);
+    game.perks?.attack(this, name, m);
   }
 
   sAttack(dt, foe, game) {
@@ -775,11 +808,12 @@ export class Fighter {
     const ph = a.t < s ? 0 : a.t < s + act ? 1 : a.t < s + act + rec ? 2 : 3;
     a.ph = ph;
     const d = this.dir;
-    if (ph <= 1) {
+    const pierce = a.pierce && ph === 2 && a.t < s + act + rec * 0.45;
+    if (ph <= 1 || pierce) {
       this.vel.x = d.x * this.lunge; this.vel.z = d.z * this.lunge;
     } else this.friction(dt, this.grounded ? 14 : 3);
 
-    if (ph === 1) {
+    if (ph === 1 || pierce) {
       // every opponent in reach can be hit once per swing (one foe in a duel, several in waves)
       const k = this.scale;
       const hx = this.pos.x + d.x * m.reach * k, hy = this.pos.y + m.h * k, hz = this.pos.z + d.z * m.reach * k;
@@ -793,7 +827,7 @@ export class Fighter {
         }
         (a.hits || (a.hits = new Set())).add(t);
         a.hit = true;
-        const res = game.onHit(this, t, m, hx, hy, hz);
+        const res = game.onHit(this, t, m, hx, hy, hz, a.ex);
         if (res === 'hit') {
           if (m.bounce) this.vel.y = m.bounce;
           if (m.launch || m.kb[0] >= 10) this.chaseT = T.chaseWindow;
@@ -820,7 +854,8 @@ export class Fighter {
 
   // light hits can't interrupt: Whirlwind, War Cry, and tree perks for heavy attacks and charges
   armored() {
-    if (this.armor || this.buffT > 0) return true;
+    if (this.armor || this.buffT > 0 || this.avatarT > 0) return true;
+    if (this.perks.has('b_iron') && this.state !== 'launched' && this.state !== 'grabbed' && this.state !== 'down') return true;
     if (this.alwaysArmor && this.state !== 'launched' && this.state !== 'grabbed') return true;
     if (this.mods.heavyArmor && this.state === 'attack' && this.atk && this.atk.m && this.atk.m.launch) return true;
     if (this.mods.chargeArmor) {
@@ -831,8 +866,13 @@ export class Fighter {
   }
 
   // Decide what an incoming hit does: 'parry', 'block' or 'hit'. dmg is already scaled.
-  receive(m, dx, dz, dmg, canKO) {
+  // ex: extra hit flags from the attacker's perks (knockback changes; statuses are applied by applyStatus).
+  receive(m, dx, dz, dmg, canKO, ex) {
     this.brokeGuard = false;
+    if (ex) {
+      if (ex.kb) m = { ...m, kb: ex.kb, launch: m.launch || !!ex.ln };
+      if (ex.kbMul && ex.kbMul !== 1) m = { ...m, kb: [m.kb[0] * ex.kbMul, m.kb[1] > 0 ? m.kb[1] * (1 + (ex.kbMul - 1) * 0.5) : m.kb[1]] };
+    }
     dmg *= 1 - this.mods.def;
     const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
     const facing = fx * -dx + fz * -dz > 0.15;
@@ -855,26 +895,57 @@ export class Fighter {
     if (this.brokeGuard && this.shieldMax) {
       // shield broken: knocked off balance for a moment
       this.shield = 0; this.shieldRegenT = 3;
-      this.hp -= dmg; this.lastHitT = 0; this.comboHits++;
-      if (this.hp <= 0) { if (canKO) { this.hp = 0; this.ko = true; } else this.hp = 1; }
+      this.lose(dmg, canKO); this.lastHitT = 0; this.comboHits++;
       if (!this.ko) { this.stagger(dx, dz); this.hitstun = 1.0; return 'hit'; }
     }
-    // armor (Whirlwind): light hits hurt less and don't interrupt
+    // armor (Whirlwind, Iron Skin, Avatar): light hits hurt less and don't interrupt
     if (this.armored() && !m.launch && !m.grab) {
-      this.hp = Math.max(canKO ? 0 : 1, this.hp - dmg * (this.armorDmg ?? 0.5));
+      const k = this.armor ? 0.5 : this.perks.has('b_iron') && !this.buffT ? 0.85 : (this.armorDmg ?? 0.5);
+      this.lose(dmg * k, canKO);
       this.flash = 0.06;
-      if (this.hp <= 0) { this.ko = true; this.setState('move'); this.takeHit({ ...m, launch: true, kb: [10, 9] }, dx, dz); }
+      if (this.ko) { this.setState('move'); this.takeHit({ ...m, launch: true, kb: [10, 9] }, dx, dz); }
       return 'hit';
     }
-    this.hp -= dmg;
-    if (this.hp <= 0) {
-      if (canKO) { this.hp = 0; this.ko = true; } else this.hp = 1;
-    }
+    this.lose(dmg, canKO);
     this.gainUlt(dmg * 0.6);
     this.comboHits++;
     this.lastHitT = 0;
     this.takeHit(this.ko ? { ...m, launch: true, slam: false, kb: [Math.max(m.kb[0], 10), Math.max(m.kb[1], 9)] } : m, dx, dz);
     return 'hit';
+  }
+
+  // lose health; a K.O. only counts when canKO (otherwise stop at 1). Phoenix (tree) can cheat it once.
+  lose(dmg, canKO) {
+    this.hp -= dmg;
+    if (this.hp > 0) return;
+    if (canKO && this.perks.has('b_phoenix') && !this.phoenixUsed) {
+      this.phoenixUsed = true; this.risen = true;
+      this.hp = Math.max(1, Math.round(this.maxHp * 0.3));
+      this.safeT = 1.4; this.flash = 0.2;
+      return;
+    }
+    if (canKO) { this.hp = 0; this.ko = true; } else this.hp = 1;
+  }
+
+  // Retribution (tree): blocked damage stored in the sword, released by the next hit
+  spendStored() {
+    const v = this.stored || 0;
+    this.stored = 0;
+    return v;
+  }
+
+  // status effects from a hit that landed (burn, stun, mark, blind, explosive or bowling throws)
+  applyStatus(ex, by, hurts = true) {
+    if (!ex) return;
+    if (ex.burn > 0 && hurts) { this.burnT = Math.max(this.burnT, Math.min(4, ex.burn)); this.burnHurts = true; }
+    if (ex.stun > 0) {
+      this.stunT = Math.max(this.stunT, Math.min(2, ex.stun));
+      if (this.state === 'hitstun') this.hitstun = Math.max(this.hitstun, this.stunT);
+    }
+    if (ex.mark > 0) this.markT = Math.max(this.markT, Math.min(10, ex.mark));
+    if (ex.blind > 0) this.blindT = Math.max(this.blindT, Math.min(4, ex.blind));
+    if (ex.boom) { this.boomT = 1.6; this.boomBy = by; }
+    if (ex.bowl) { this.bowlT = 1.6; this.bowlBy = by; this.bowled = null; }
   }
 
   // got parried: wide open for a moment
@@ -939,6 +1010,7 @@ export class Fighter {
           this.vel.y = Math.max(this.vel.y, 4); this.splatted = true;
           this.tumbleV *= -0.6;
           game.onWallSplat(this, n, -vn);
+          if (this.boomT > 0) game.perks?.impact(this);
         } else { this.vel.x -= vn * n[0]; this.vel.z -= vn * n[1]; }
       }
       if (!this.grounded) { this.wallT = 0.15; this.wallN = n; }
@@ -977,6 +1049,7 @@ export class Fighter {
       return;
     }
     if (this.state === 'launched') {
+      if (this.boomT > 0) game.perks?.impact(this);
       if (this.slammed && vy < -12 && this.bounces < 1) {
         this.bounces++; this.vel.y = 8; this.tumbleV = 7;
         this.vel.x *= 0.5; this.vel.z *= 0.5;
@@ -993,6 +1066,7 @@ export class Fighter {
       if (this.state === 'hitstun') this.hitstun = Math.min(this.hitstun, 0.15);
       this.landT = vy < -12 ? 0.13 : 0.08;
       game.sfx('land', Math.min(1, -vy / 25));
+      if (this.perks.size && this.state === 'move') game.perks?.land(this, vy);
     }
     if (this.flipT >= 0) { this.flipT = -1; this.cur[I.pitch] = wrap(this.cur[I.pitch]); }
     this.resetAir();
@@ -1103,6 +1177,9 @@ export class Fighter {
     this.neck.rotation.x = c[I.headX];
     this.armL.rotation.set(c[I.aLx], 0, c[I.aLz]); this.elbL.rotation.x = c[I.eL];
     this.armR.rotation.set(c[I.aRx], 0, -c[I.aRz]); this.elbR.rotation.x = c[I.eR];
+    // Stretch Grab: stick arms stretch out to reach
+    this.armL.scale.y = this.armR.scale.y = this.stretchK;
+    this.stretchK = 1 + (this.stretchK - 1) * 0.8;
     this.legL.rotation.set(c[I.lLx], 0, c[I.lLz]); this.kneeL.rotation.x = c[I.kL];
     this.legR.rotation.set(c[I.lRx], 0, -c[I.lRz]); this.kneeR.rotation.x = c[I.kR];
     // headband tails trail behind with speed
@@ -1119,6 +1196,12 @@ export class Fighter {
     } else if (f <= 0 && this.tellT > 0) { // about to attack: a bright windup glow
       const g = 0.22 + 0.18 * Math.sin(this.time * 30);
       this.mat.emissive.setRGB(g, g, g * 0.7);
+    } else if (f <= 0 && this.burnT > 0) { // on fire: an orange flicker
+      const g = 0.25 + 0.2 * Math.abs(Math.sin(this.time * 17));
+      this.mat.emissive.setRGB(g * 1.6, g * 0.6, 0);
+    } else if (f <= 0 && this.avatarT > 0) { // Avatar: glowing gold
+      const g = 0.3 + 0.1 * Math.sin(this.time * 6);
+      this.mat.emissive.setRGB(g, g * 0.8, g * 0.3);
     } else if (f <= 0 && this.enraged) { // wave boss below half health: a red pulse
       const g = 0.15 + 0.15 * (0.5 + 0.5 * Math.sin(this.time * 7));
       this.mat.emissive.setRGB(g, 0, 0);
@@ -1128,6 +1211,7 @@ export class Fighter {
     if (this.tellT > 0) this.inkMat.color.copy(TELL_C);
     else if (this.buffT > 0) this.inkMat.color.copy(INK_C).lerp(GOLD_C, 0.65 + 0.35 * Math.sin(this.time * 9));
     else this.inkMat.color.copy(INK_C);
+    this.looks.update(dt);
     const fade = this.hidden > 0 ? (this.local ? 0.35 : 0.08) : 1;
     if (fade !== this.fadeA) this.setFade(fade);
     if (this.ropeTo) {
@@ -1167,6 +1251,8 @@ export class Fighter {
       at: this.state === 'attack' && this.atk ? this.atk.ph : -1,
       hd: this.hidden > 0 ? 1 : 0, bf: this.buffT > 0 ? 1 : 0, sf: this.safeT > 0 ? 1 : 0, tl: this.tellT > 0 ? 1 : 0,
       rp: this.ropeTo ? [r(this.ropeTo.x), r(this.ropeTo.y), r(this.ropeTo.z)] : 0,
+      bn: this.burnT > 0 ? 1 : 0, sn: this.stunT > 0 ? 1 : 0, mk: this.markT > 0 ? 1 : 0, av: this.avatarT > 0 ? 1 : 0,
+      pu: this.phoenixUsed ? 1 : 0, dm: this.domeOn ? 1 : 0, sk: r(this.stretchK),
     };
   }
 
@@ -1186,6 +1272,9 @@ export class Fighter {
       this.iframes = s.i ? 1 : 0; this.flash = s.f ? 0.05 : 0; this.comboHits = s.ch || 0;
       this.invuln = s.iv ? 1 : 0; this.trailOn = !!s.tr; this.ghostNet = !!s.gh;
       this.hidden = s.hd ? 1 : 0; this.buffT = s.bf ? 1 : 0; this.safeT = s.sf ? 1 : 0; this.tellT = s.tl ? 1 : 0;
+      this.burnT = s.bn ? 1 : 0; this.stunT = s.sn ? 1 : 0; this.markT = s.mk ? 1 : 0; this.phoenixUsed = !!s.pu; this.domeOn = !!s.dm;
+      this.stretchK = Math.min(3, Math.max(1, +s.sk || 1));
+      if (!!s.av !== this.avatarT > 0) { this.avatarT = s.av ? 99 : 0; this.applyScale(); }
       if (Array.isArray(s.rp) && s.rp.length === 3) this.ropeTo = (this._rp || (this._rp = new THREE.Vector3())).set(+s.rp[0] || 0, +s.rp[1] || 0, +s.rp[2] || 0);
       else this.ropeTo = null;
       // a minimal attack record, so "is this attack active?" checks (grab, AI) still work
@@ -1218,6 +1307,9 @@ export class Fighter {
     this.cd = [0, 0];
     this.hidden = 0; this.buffT = 0; this.ambushT = 0; this.counterT = 0; this.counterFoe = null; this.ropeTo = null;
     this.safeT = 0; this.tellT = 0;
+    this.burnT = this.stunT = this.markT = this.blindT = this.boomT = this.bowlT = 0; this.boomBy = this.bowlBy = null;
+    this.phoenixUsed = false; this.risen = false; this.counterMove = null; this.stretchK = 1; this.domeOn = false;
+    if (this.avatarT > 0) { this.avatarT = 0; this.applyScale(); }
     this.resetAir();
     for (const k in this.buf) this.buf[k] = 0;
     this.cur.set(this.idle);

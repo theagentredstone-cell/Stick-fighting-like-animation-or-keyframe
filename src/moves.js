@@ -132,4 +132,23 @@ export const MOVES = {
 };
 // Riposte (Knight tree): a quick slash straight out of a parry
 MOVES.riposte = { ...MOVES.kslash2, t: [0.03, 0.08, 0.2], dmg: 8, kb: [9, 9], launch: true, lunge: 10, shake: 0.45, next: null, stun: undefined };
+// Counterpunch (Brawler tree): a snap punch straight out of a block
+MOVES.counterPunch = { ...MOVES.cross, t: [0.03, 0.07, 0.2], dmg: 5, kb: [9, 7], launch: true, lunge: 9, shake: 0.4, next: null, stun: undefined };
+
+// ---------- hit data for skill-tree perks (hazards and perk moves) ----------
+Object.assign(MOVES, {
+  // Brawler
+  fireFist: { dmg: 6, kb: [6, 3], stun: 0.35, shake: 0.25, r: 0.55, hs: 0.05 },
+  fireRing: { dmg: 6, kb: [7, 10], launch: true, shake: 0.4, r: 1 },
+  firePillar: { dmg: 6, kb: [2, 15], launch: true, shake: 0.5, r: 1 },
+  volcano: { dmg: 7, kb: [6, 14], launch: true, shake: 0.5, r: 1 },
+  phoenixNova: { dmg: 14, kb: [12, 12], launch: true, unblockable: true, shake: 0.8, r: 1 },
+  quakeStep: { dmg: 3, kb: [3, 0], stun: 0.6, shake: 0.3, r: 1 },
+  quakeSpike: { dmg: 7, kb: [4, 13], launch: true, shake: 0.4, r: 1 },
+  boomBlast: { dmg: 6, kb: [9, 10], launch: true, shake: 0.6, r: 1 },
+  bowlHit: { dmg: 6, kb: [8, 8], launch: true, shake: 0.4, r: 1 },
+  piledriver: { dmg: 16, kb: [2, -16], launch: true, slam: true, unblockable: true, grab: true, shake: 0.8, r: 1 },
+  swingHit: { dmg: 6, kb: [10, 8], launch: true, shake: 0.4, r: 1 },
+  swingThrow: { dmg: 14, kb: [20, 9], launch: true, unblockable: true, grab: true, shake: 0.7, r: 1 },
+});
 for (const k in MOVES) MOVES[k].name = k;

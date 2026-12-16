@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Stick fighter prototype</title>
-<meta name="claude:search" content="A 3D stick figure fighting game prototype for the browser with touch, keyboard or controller. Pick a Brawler, Ninja or Knight, level each class up and spend points in its skill tree, then fight a red stick figure that fights back, survive waves of enemies with bosses and power-ups, or fight a friend online. Combos, parries, skill cancels and combo breakers, chase moves and wall runs in a graph-paper arena under a cinematic camera. Similar to arena brawlers and class-based action games.">
+<meta name="claude:search" content="A 3D stick figure fighting game prototype for the browser with touch, keyboard or controller. Pick a Brawler, Ninja or Knight, level each class up and unlock skill-tree upgrades that change how your moves work (fire fists, shockwave rings, giant swings, shadow clones and more) on a themed skill screen, then fight a red stick figure that fights back, survive waves of enemies with bosses and power-ups, or fight a friend online. Combos, parries, skill cancels and combo breakers, chase moves and wall runs in a graph-paper arena under a cinematic camera. Similar to arena brawlers and class-based action games.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;700;800&family=Permanent+Marker&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Bangers&family=Cinzel:wght@700;900&family=Nunito:wght@500;700;800&family=Permanent+Marker&family=Yuji+Syuku&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:light dark;--paper:light-dark(#f6f2e8,#1e2028);--ink:light-dark(#15171f,#f1ede4);--soft:light-dark(#5a5d68,#b9b5ab);--line:light-dark(#15171f,#000);--blue:#2f5bd8;--red:#d23a2f}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
@@ -197,17 +197,6 @@ body.waves #bTgt,body.editing #bTgt{display:grid}
 .lv small{grid-column:1/-1;color:var(--soft);font-size:13px}
 .seg.eq{flex-wrap:wrap}
 .seg.eq button{flex:1 1 auto}
-.tree{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}
-.branch h3{margin:0 0 6px;font-size:15px;font-weight:800;text-align:center}
-.node{display:grid;gap:1px;width:100%;min-height:58px;margin-bottom:6px;padding:6px 4px;border:2px solid var(--line);border-radius:10px;background:transparent;text-align:center;font-size:13px;font-weight:800;line-height:1.15;align-content:center}
-.node small{font-weight:700;font-size:11px;color:var(--soft)}
-.node .pips{letter-spacing:2px;font-size:11px}
-.node.own{background:color-mix(in srgb,var(--blue) 18%,transparent)}
-.node.full{background:var(--blue);color:#fff}
-.node.full small{color:#e6ecff}
-.node.locked{opacity:.5;border-style:dashed}
-.node.active{border-radius:20px}
-.node.sel{outline:3px solid #f2b705;outline-offset:1px}
 .lv .sm{grid-column:2;justify-self:end;min-height:40px;font-size:14px;padding:0 12px;border-radius:10px}
 .lv small{grid-column:1!important}
 .skfoot .nodeInfo{font-size:14px;line-height:1.35}
@@ -217,13 +206,124 @@ body.waves #bTgt,body.editing #bTgt{display:grid}
 .skfoot .row{margin-top:8px;flex-wrap:nowrap}
 .skfoot .row button{flex:1 1 0;padding:0 10px;font-size:16px}
 .skfoot .primary:disabled{cursor:not-allowed;opacity:.45}
-@media (prefers-reduced-motion:reduce){#combo.pop b,#callout.pop,.tb.cue,#bUlt.ready{animation:none}#callout.pop{opacity:1}}
+
+/* ---------- class themes: skills screen, class cards and HUD accents ---------- */
+[data-cls=brawler],body[data-pc=brawler]{--th-bg:#1b110b;--th-bg2:#3b1a0a;--th-ink:#fff1e2;--th-soft:#efbf98;--th-acc:#ff7a1a;--th-acc2:#ffd23a;--th-line:#6e3c1e;--th-node:#2c1a0f;--th-font:'Bangers','Permanent Marker',cursive;--th-ls:.04em}
+[data-cls=ninja],body[data-pc=ninja]{--th-bg:#110e22;--th-bg2:#271a52;--th-ink:#efeaff;--th-soft:#bdb0ec;--th-acc:#9a6bff;--th-acc2:#4fd6c8;--th-line:#40316f;--th-node:#1c1638;--th-font:'Yuji Syuku','Permanent Marker',serif;--th-ls:0}
+[data-cls=knight],body[data-pc=knight]{--th-bg:#0d1422;--th-bg2:#1f2d4a;--th-ink:#eef3ff;--th-soft:#b3c0dc;--th-acc:#f2b705;--th-acc2:#9cc8ff;--th-line:#36496f;--th-node:#15203a;--th-font:'Cinzel','Times New Roman',serif;--th-ls:.02em}
+.sktheme{position:relative;width:min(760px,100%);color:var(--th-ink);border-color:var(--th-acc);box-shadow:6px 6px 0 #000;background:var(--th-bg)}
+.sktheme::before{content:'';position:absolute;inset:0;pointer-events:none;border-radius:inherit;opacity:.9}
+.sktheme[data-cls=brawler]{background:radial-gradient(120% 70% at 50% 110%,#7a2a08 0,transparent 60%),linear-gradient(#2a140a,#160d08)}
+.sktheme[data-cls=brawler]::before{background:radial-gradient(2px 2px at 12% 80%,#ffb347,transparent),radial-gradient(2px 2px at 30% 60%,#ff7a1a,transparent),radial-gradient(3px 3px at 55% 85%,#ffd23a,transparent),radial-gradient(2px 2px at 72% 70%,#ff7a1a,transparent),radial-gradient(2px 2px at 88% 90%,#ffb347,transparent),radial-gradient(2px 2px at 44% 40%,#ff7a1a,transparent);background-size:100% 100%;animation:embers 6s linear infinite}
+.sktheme[data-cls=ninja]{background:radial-gradient(60% 40% at 15% 20%,rgba(154,107,255,.28),transparent 70%),radial-gradient(70% 50% at 90% 80%,rgba(0,0,0,.55),transparent 70%),radial-gradient(50% 35% at 70% 10%,rgba(79,214,200,.12),transparent 70%),linear-gradient(#1a1435,#0d0b1c)}
+.sktheme[data-cls=ninja]::before{background:radial-gradient(40% 25% at 30% 70%,rgba(0,0,0,.45),transparent 70%),radial-gradient(30% 20% at 80% 35%,rgba(0,0,0,.4),transparent 70%);animation:inkdrift 14s ease-in-out infinite alternate}
+.sktheme[data-cls=knight]{background:repeating-linear-gradient(45deg,rgba(242,183,5,.05) 0 2px,transparent 2px 26px),repeating-linear-gradient(-45deg,rgba(242,183,5,.05) 0 2px,transparent 2px 26px),radial-gradient(80% 60% at 50% 0,#2a3c62,transparent 70%),linear-gradient(#18233b,#0c1220)}
+@keyframes embers{from{transform:translateY(0)}to{transform:translateY(-40px)}}
+@keyframes inkdrift{from{transform:translate(0,0)}to{transform:translate(-18px,10px)}}
+.sktheme>*{position:relative}
+.sktheme h1,.sktheme .lv strong,.sktheme .branch h3,.sktheme .nodeInfo .nm{font-family:var(--th-font);letter-spacing:var(--th-ls);color:var(--th-acc)}
+.sktheme h1{font-size:44px}
+.sktheme .skhead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.sktheme .note,.sktheme .lv small,.sktheme .soon{color:var(--th-soft)}
+.sktheme .soon{border:2px dashed var(--th-acc);border-radius:10px;padding:8px 12px;font-weight:700}
+.sktheme .lv span{color:var(--th-acc2)}
+.sktheme .xp{border-color:var(--th-acc)} .sktheme .xp b{background:var(--th-acc)}
+.sktheme .seg,.sktheme .seg button+button{border-color:var(--th-line)}
+.sktheme .seg button[aria-pressed=true]{background:var(--th-acc);color:#130d08}
+.sktheme .setting{border-color:color-mix(in srgb,var(--th-ink) 15%,transparent)}
+.sktheme .primary{background:var(--th-acc);color:#130d08;border-color:#000}
+.sktheme .ghost{border-color:var(--th-acc);color:var(--th-ink)}
+.sktheme .sticky{background:var(--th-bg);border-color:var(--th-line)}
+.tree{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:10px}
+.branch{display:flex;flex-direction:column;align-items:center;padding:8px 4px 10px;border-radius:14px;background:color-mix(in srgb,var(--th-node) 70%,transparent);border:1px solid var(--th-line)}
+.branch header{text-align:center;display:grid;justify-items:center;gap:0}
+.branch header .bic{width:34px;height:34px}
+.branch header .bic .sh{fill:var(--th-acc);stroke:var(--th-bg);stroke-width:2}.branch header .bic .ic{fill:#130d08}.branch header .bic .ic.st{fill:none;stroke:#130d08;stroke-width:3;stroke-linecap:round}
+.branch h3{margin:2px 0 0;font-size:22px;line-height:1}
+.branch header p{margin:2px 0 4px;font-size:12px;line-height:1.25;color:var(--th-soft)}
+.tier{position:relative;display:flex;justify-content:center;align-items:flex-start;gap:2px;padding-top:16px;width:100%}
+.tier::before{content:'';position:absolute;left:50%;top:0;height:16px;border-left:3px solid var(--th-line);transform:translateX(-1.5px)}
+.tier.t1::before{display:none}
+.tier.lit::before{border-color:var(--th-acc);box-shadow:0 0 6px var(--th-acc)}
+.tier.fork::after{content:'';position:absolute;left:24%;right:24%;top:13px;border-top:3px solid var(--th-line)}
+.tier.fork.lit::after{border-color:var(--th-acc)}
+.tier .or{align-self:center;font-style:normal;font-size:11px;font-weight:800;color:var(--th-soft);margin-top:-14px}
+.nd{display:grid;justify-items:center;gap:2px;width:100%;max-width:110px;min-height:44px;padding:2px;border:0;background:none;color:var(--th-ink);font-size:12px;font-weight:800;line-height:1.15;text-align:center}
+.tier.fork .nd{max-width:none;flex:1 1 0}
+.nd span{overflow-wrap:anywhere;hyphens:auto}.tier.fork .nd span{font-size:11px}
+.nd svg{width:54px;height:54px;overflow:visible;transition:transform .12s}
+.tier.fork .nd svg{width:46px;height:46px}
+.nd.cap svg{width:68px;height:68px}
+.nd .sh{fill:var(--th-node);stroke:var(--th-line);stroke-width:3;stroke-linejoin:round}
+.nd .ic{fill:var(--th-soft)} .nd .ic.st{fill:none;stroke:var(--th-soft);stroke-width:3;stroke-linecap:round}
+.nd.avail .sh{stroke:var(--th-acc);animation:availPulse 1.4s ease-in-out infinite}
+.nd.own .sh{fill:var(--th-acc);stroke:var(--th-acc2)} .nd.own .ic{fill:#130d08} .nd.own .ic.st{fill:none;stroke:#130d08}
+.nd.own svg{filter:drop-shadow(0 0 7px var(--th-acc))}
+.nd.locked{opacity:.5}
+.nd.sel svg{transform:scale(1.12)} .nd.sel .sh{stroke:#fff;stroke-width:4}
+.nd.cap span{color:var(--th-acc2)}
+.nd:focus-visible{outline:3px solid var(--th-acc2);outline-offset:2px;border-radius:10px}
+@keyframes availPulse{50%{stroke-width:5}}
+.skfoot .nodeInfo em{font-style:normal;font-size:12px;font-weight:800;text-transform:lowercase;border:1.5px solid var(--th-acc);border-radius:6px;padding:0 5px;color:var(--th-acc)}
+.skfoot .nodeInfo strong{color:var(--th-acc2)}
+.skfoot .nodeInfo .use{display:block;margin-top:4px;color:var(--th-soft)}
+.skfoot .nodeInfo .use .sm{min-height:36px;font-size:13px;padding:0 10px;border-radius:8px;margin-left:4px}
+.sktheme .skfoot .nodeInfo .why{color:#ff8f86}
+@media (max-width:520px){.tier.fork .nd span{font-size:10px}.tree{gap:5px}.branch{padding:6px 2px 8px}.branch h3{font-size:18px}.branch header p{display:none}.nd{font-size:11px}.nd svg{width:46px;height:46px}.tier.fork .nd svg{width:40px;height:40px}.nd.cap svg{width:58px;height:58px}.sktheme h1{font-size:34px}}
+/* class cards wear their class */
+.clsCard[data-cls]{background:linear-gradient(var(--th-bg2),var(--th-bg));color:var(--th-ink);border-color:#000}
+.clsCard[data-cls] strong{font-family:var(--th-font);letter-spacing:var(--th-ls);color:var(--th-acc);font-size:24px}
+.clsCard[data-cls] .blurb{color:var(--th-soft)}
+.clsCard[data-cls] .stat i b{background:var(--th-acc)}
+.clsCard[data-cls][aria-pressed=true]{background:linear-gradient(var(--th-bg2),var(--th-bg));color:var(--th-ink);box-shadow:0 0 0 3px var(--th-acc),0 4px 0 3px #000}
+.clsCard[data-cls][aria-pressed=true] .blurb{color:var(--th-soft)}
+.clsCard[data-cls][aria-pressed=true] .stat i b{background:var(--th-acc2)}
+/* in play: my bar, skill buttons, combo counter and menu take my class's colors */
+body[data-pc] .bar.p i{border-color:var(--th-bg);box-shadow:0 0 0 2px var(--th-acc)}
+body[data-pc=ninja] .bar.p i{transform:skewX(-14deg);border-radius:3px}
+body[data-pc=knight] .bar.p i{border-radius:2px;box-shadow:0 0 0 2px var(--th-acc),0 0 0 4px var(--th-bg)}
+body[data-pc=brawler] .bar.p i{border-width:3px;border-radius:10px 4px 10px 4px}
+body[data-pc] .bar.p .lbl span{font-family:var(--th-font);letter-spacing:var(--th-ls);font-weight:400;font-size:15px}
+body[data-pc] .tb.sk{background:linear-gradient(var(--th-bg2),var(--th-bg));color:var(--th-ink);border-color:var(--th-acc)}
+body[data-pc] #bUlt.ready{background:var(--th-acc);color:#130d08}
+body[data-pc] #skillbar .sk{background:color-mix(in srgb,var(--th-bg) 88%,transparent);color:var(--th-ink);border-color:var(--th-acc)}
+body[data-pc] #skillbar .sk kbd{border-color:var(--th-acc)}
+body[data-pc] #combo b{font-family:var(--th-font);color:var(--th-acc);letter-spacing:var(--th-ls)}
+body[data-pc] #menu .card{border-top:8px solid var(--th-acc)}
+body[data-pc] #menu .card h1{font-family:var(--th-font);letter-spacing:var(--th-ls);color:var(--th-acc);text-shadow:2px 2px 0 var(--th-bg)}
+/* the unlock moment */
+#unlock{background:rgba(5,5,10,.78);overflow:hidden}
+#unlock .burst{position:absolute;left:50%;top:50%;width:220vmax;height:220vmax;margin:-110vmax 0 0 -110vmax;background:repeating-conic-gradient(from 0deg,color-mix(in srgb,var(--th-acc) 55%,transparent) 0 6deg,transparent 6deg 18deg);animation:spin 14s linear infinite;opacity:.55;pointer-events:none}
+#unlock .ucard{position:relative;display:grid;justify-items:center;text-align:center;gap:4px;width:min(520px,100%);padding:24px;color:var(--th-ink)}
+#unlock .ucard.go .uicon{animation:popin .55s cubic-bezier(.2,1.6,.4,1) both}
+#unlock .ucard.go h2{animation:slam .45s .12s cubic-bezier(.2,1.4,.4,1) both}
+#unlock .uicon svg{width:150px;height:150px;filter:drop-shadow(0 0 24px var(--th-acc))}
+#unlock .uicon .sh{fill:var(--th-acc);stroke:var(--th-acc2);stroke-width:3} #unlock .uicon .ic{fill:#130d08} #unlock .uicon .ic.st{fill:none;stroke:#130d08;stroke-width:3;stroke-linecap:round}
+#unlock small{font-weight:800;color:var(--th-acc2);text-transform:uppercase;letter-spacing:.12em;font-size:12px}
+#unlock h2{margin:0;font:400 clamp(40px,10vw,72px)/1 var(--th-font);letter-spacing:var(--th-ls);color:var(--th-acc);text-shadow:3px 3px 0 #000,0 0 30px var(--th-acc)}
+#unlock p{margin:6px 0 0;font-size:19px;font-weight:700;max-width:30ch}
+#unlock .row{justify-content:center}
+#unlock .primary{background:var(--th-acc);color:#130d08;border-color:#000;flex:0 1 180px}
+#unlock .ghost{border-color:var(--th-acc);color:var(--th-ink);flex:0 1 140px}
+.sparks{position:absolute;left:50%;top:38%;width:0;height:0}
+.sparks i{position:absolute;width:10px;height:10px;margin:-5px;border-radius:50%;background:var(--th-acc2);opacity:0;animation:spark var(--d) .05s ease-out forwards;transform:rotate(var(--a)) translateX(0)}
+.sparks i:nth-child(3n){background:var(--th-acc);width:14px;height:6px;border-radius:3px}
+@keyframes spark{0%{opacity:1;transform:rotate(var(--a)) translateX(10px)}100%{opacity:0;transform:rotate(var(--a)) translateX(var(--r))}}
+@keyframes popin{0%{transform:scale(.2) rotate(-25deg);opacity:0}100%{transform:none;opacity:1}}
+@keyframes slam{0%{transform:scale(2.2);opacity:0}100%{transform:none;opacity:1}}
+@keyframes spin{to{transform:rotate(360deg)}}
+/* training room bar */
+#trainBar{position:fixed;left:50%;top:calc(8px + env(safe-area-inset-top));transform:translateX(-50%);display:flex;align-items:center;gap:10px;background:var(--th-bg,#15171f);color:var(--th-ink,#f6f2e8);border:2px solid var(--th-acc,#f2b705);border-radius:999px;padding:4px 6px 4px 16px;font-size:14px;font-weight:700;white-space:nowrap;z-index:5;touch-action:auto}
+#trainBar b{font-family:var(--th-font);color:var(--th-acc);font-weight:400;font-size:17px;letter-spacing:var(--th-ls)}
+#trainBar .sm{min-height:40px;font-size:14px;padding:0 14px;border-radius:999px;flex:0 0 auto;background:var(--th-acc,#2f5bd8);color:#130d08}
+body.training #bars,body.training .chip{display:none!important}
+@media (prefers-reduced-motion:reduce){#combo.pop b,#callout.pop,.tb.cue,#bUlt.ready,#unlock .burst,.sparks i,#unlock .ucard.go .uicon,#unlock .ucard.go h2,.nd.avail .sh,.sktheme::before{animation:none}#callout.pop{opacity:1}}
 </style>
 </head>
 <body>
 <canvas id="game"></canvas>
 
-<div class="chip">Prototype 6.1 · training<span id="fps"></span></div>
+<div class="chip">Prototype 7 · training<span id="fps"></span></div>
 <div id="bars">
   <div class="bar p"><div class="lbl"><span id="nameP">You</span><small id="winsP"></small></div><i><em id="hpPt"></em><b id="hpP"></b></i></div>
   <div class="bar f"><div class="lbl"><span id="nameF">Red</span><small id="winsF"></small></div><i><em id="hpFt"></em><b id="hpF"></b></i></div>
@@ -262,7 +362,7 @@ body.waves #bTgt,body.editing #bTgt{display:grid}
 <div id="start" class="overlay ui">
   <div class="card">
     <h1>Stick <em>fighter</em></h1>
-    <p>Prototype 6.1: gentler waves, plus skills that cancel your attacks or Break you out of a combo. Pick a class; each has its own fighting style, two skills and an Ultimate. Fight Red one on one, survive <b>Waves</b> of enemies with a boss every 5 waves and a power-up after each, or play a friend online. Everything you play earns XP for your class; spend points in <b>Skills</b> on perks and new skills. Turn your phone sideways for the best view.</p>
+    <p>Prototype 7: brand-new skill trees. Every upgrade changes how a move works and shows on your fighter: flaming fists, rolling fire rings, stretchy grab arms, giant swings and more. Pick a class; each has its own fighting style, four skills to choose from and an Ultimate. Fight Red one on one, survive <b>Waves</b> of enemies, or play a friend online. Everything you play earns XP for your class; spend points in <b>Skills</b> and use <b>Try it</b> to test any upgrade first. Turn your phone sideways for the best view.</p>
     <p id="startMsg" class="err" hidden></p>
     <h2 class="pickhead">Pick your class <button id="skillsBtn" class="ghost sm">Skills</button></h2>
     <div id="classes" class="classes"></div>
@@ -353,15 +453,38 @@ body.waves #bTgt,body.editing #bTgt{display:grid}
 </div>
 
 <div id="skills" class="overlay ui" hidden>
-  <div class="card">
-    <h1>Skills</h1>
-    <div id="skCls" class="seg skc" role="group" aria-label="Class"></div>
+  <div class="card sktheme">
+    <div class="skhead"><h1>Skills</h1><div id="skCls" class="seg skc" role="group" aria-label="Class"></div></div>
     <div class="lv"><strong id="skLv"></strong><span id="skPts"></span><i class="xp"><b id="skXp"></b></i><small id="skXpT"></small><button id="skReset" class="ghost sm">Reset points</button></div>
+    <p id="skSoon" class="soon" hidden>This class's new tree arrives in the next update. You can look around, but unlocking opens then.</p>
     <div class="setting"><span>Skill 1</span><div id="eq0" class="seg eq"></div></div>
     <div class="setting"><span>Skill 2</span><div id="eq1" class="seg eq"></div></div>
-    <p class="note">Ultimate: <b id="skUlt"></b>. Earn XP by finishing rounds against Red (more on Hard and for wins), online rounds and waves. Each level gives 1 point; later skills in a branch need points in the earlier ones.</p>
+    <p class="note">Ultimate: <b id="skUlt"></b>. Each level gives 1 point. A skill needs the one above it in its branch; tier 3 is a choice and tier 5 is the capstone.</p>
     <div id="tree" class="tree"></div>
-    <div class="sticky skfoot"><div id="nodeInfo" class="nodeInfo"></div><div class="row"><button id="skAdd" class="primary" hidden>Add point</button><button id="skDel" class="ghost" hidden>Remove</button><button id="skDone" class="primary">Done</button></div></div>
+    <div class="sticky skfoot"><div id="nodeInfo" class="nodeInfo"></div><div class="row"><button id="skAdd" class="primary" hidden>Unlock</button><button id="skTry" class="ghost" hidden>Try it</button><button id="skDel" class="ghost" hidden>Remove</button><button id="skDone" class="primary">Done</button></div></div>
+  </div>
+</div>
+
+<div id="unlock" class="overlay ui" hidden>
+  <div class="burst" aria-hidden="true"></div>
+  <div class="ucard" role="dialog" aria-labelledby="unName">
+    <div id="unSparks" class="sparks" aria-hidden="true"></div>
+    <div id="unIcon" class="uicon"></div>
+    <small id="unBranch"></small>
+    <h2 id="unName"></h2>
+    <p id="unWhat"></p>
+    <div class="row"><button id="unTry" class="primary">Try it</button><button id="unOk" class="ghost">Got it</button></div>
+  </div>
+</div>
+
+<div id="trainBar" class="ui" hidden><span>Training: <b id="trainName"></b></span><button id="trainBack" class="primary sm">Back to skills</button></div>
+
+<div id="notice" class="overlay ui" hidden>
+  <div class="card">
+    <h1>New skill trees!</h1>
+    <p>Every class got a brand-new tree. Each upgrade now changes how a move works and shows on your fighter, like flaming fists, a rolling ring of fire or arms that stretch to grab.</p>
+    <p>Your levels, XP and best scores are safe. All your skill points were given back so you can pick from the new trees.</p>
+    <div class="row"><button id="noticeGo" class="primary">See the new trees</button><button id="noticeOk" class="ghost">OK</button></div>
   </div>
 </div>
 

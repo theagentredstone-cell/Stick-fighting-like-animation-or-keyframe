@@ -295,6 +295,14 @@ export class Sfx {
       case 'blink': this.hiss(6000, 800, 0.18, 0.12, 2); this.tone(900, 300, 0.15, 0.05, 'triangle'); break;
       case 'grab': this.tone(200 * r, 140, 0.1, 0.25, 'square'); break;
       case 'kunai': this.hiss(2500 * r, 6000, 0.1, 0.08, 3); break;
+      case 'fire': this.hiss(900 * r, 300, 0.35, 0.22 * v + 0.05, 0.6, 'lowpass'); this.tone(160 * r, 70, 0.25, 0.12 * v); break;
+      case 'boom': this.tone(110 * r, 28, 0.5, 0.6 * v + 0.1); this.hiss(1500, 90, 0.45, 0.4 * v + 0.1, 0.6, 'lowpass'); break;
+      case 'zap': this.hiss(7000, 2500, 0.12, 0.25, 4); this.tone(1400 * r, 300, 0.14, 0.08, 'sawtooth'); break;
+      case 'light': this.tone(660 * r, 990, 0.3, 0.08, 'triangle'); this.tone(990, 1320, 0.4, 0.05, 'sine', 0.06); this.hiss(4000, 7000, 0.25, 0.08, 2); break;
+      case 'unlock':
+        [523, 659, 784, 1047].forEach((f0, i) => this.tone(f0, f0 * 1.01, 0.32, 0.09, 'triangle', i * 0.08));
+        this.tone(130, 65, 0.6, 0.35); this.hiss(300, 6000, 0.6, 0.12, 0.8);
+        break;
     }
   }
 }

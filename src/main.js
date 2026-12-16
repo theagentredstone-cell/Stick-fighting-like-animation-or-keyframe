@@ -10,9 +10,11 @@ import { ABILITIES, Projectiles } from './abilities.js';
 import { Layout } from './layout.js';
 import { Net, SnapBuffer, cleanCode, friendly, onlineBlockedHere, GITHUB_URL } from './net.js';
 import { Progress } from './progress.js';
-import { computeBuild, randomBuild, sanitize, MAX_LEVEL } from './tree.js';
+import { computeBuild, randomBuild, sanitize, MAX_LEVEL, nodeById } from './tree.js';
 import { SkillsUI } from './skillsui.js';
 import { Waves } from './waves.js';
+import { Hazards, Clones, COL } from './hazards.js';
+import { Perks } from './perks.js';
 
 const $ = (id) => document.getElementById(id);
 const BLUE = 0x2f5bd8, RED = 0xd23a2f, INK = 0x15171f;
@@ -27,15 +29,27 @@ try {
 if (!settings.wpn || typeof settings.wpn !== 'object') settings.wpn = {};
 const saveSettings = () => { try { localStorage.setItem('sf-settings', JSON.stringify(settings)); } catch (e) { /* ignore */ } };
 // my class with my chosen weapon for it (classes without weapon choices ignore the weapon)
-const myWeapon = (id = settings.cls) => settings.wpn[id];
-const myLoadout = () => loadout(settings.cls, myWeapon());
+const myWeapon = (id = curCls()) => settings.wpn[id];
+const myLoadout = () => loadout(curCls(), myWeapon());
+// the training room (Try it) can borrow another class for a moment
+let training = null;
+const curCls = () => (training ? training.cls : settings.cls);
 const randomOf = (a) => a[(Math.random() * a.length) | 0];
 
 // ---------- levels and skill trees (saved per device) ----------
 const progress = new Progress();
 // my build for a class: level, bought nodes, equipped skills. Online "fair fight" ignores levels.
-function myBuild(id = settings.cls) {
+function myBuild(id = curCls()) {
   const e = progress.entry(id);
+  if (training && id === training.cls) {
+    // try a node out: owned or not, with the skill it upgrades equipped
+    const lo = loadout(id, myWeapon(id));
+    let eq = e.eq;
+    const n = nodeById(training.node);
+    const base = computeBuild(id, lo, { level: progress.level(id), nodes: e.nodes, eq });
+    if (n && n.node.uses && !base.abilities.includes(n.node.uses) && base.avail.includes(n.node.uses)) eq = [base.abilities[0] === n.node.uses ? base.abilities[1] : base.abilities[0], n.node.uses];
+    return computeBuild(id, lo, { level: progress.level(id), nodes: e.nodes, eq, extra: training.node });
+  }
   return computeBuild(id, loadout(id, myWeapon(id)), { level: progress.level(id), nodes: e.nodes, eq: e.eq, fair: online.on && online.fair });
 }
 // an AI build: level 1, or my level with a random build when "Match my level" is on
@@ -55,7 +69,7 @@ const online = { on: false, host: false, practice: true, fair: false, seq: 0, se
 const snaps = new SnapBuffer();
 const isOnline = () => online.on;
 // can fighters lose the round right now?
-const fighting = () => (waves && waves.on) || (online.on ? !online.practice : settings.opp === 'fight');
+const fighting = () => (waves && waves.on) || (online.on ? !online.practice : settings.opp === 'fight' && !training);
 
 // ---------- renderer / scene ----------
 const canvas = $('game');
@@ -80,6 +94,66 @@ const foe = new Fighter(scene, { color: RED, accent: INK, cls: loadout('brawler'
 player.onGhost = foe.onGhost = (f) => fx.ghost(f);
 player.trail = new Trail(scene); foe.trail = new Trail(scene);
 const shots = new Projectiles(scene, world);
+// ---------- skill-tree perks: hazards, clones, timers ----------
+// who a fighter can hurt: in waves the player hits every enemy, enemies hit the player
+const foesOf = (f) => (waves && waves.on ? (f === player ? waves.alive() : [player]) : f === player ? [foe] : [player]);
+const timers = [];
+const later = (dt, fn) => timers.push({ t: dt, fn });
+const hz = new Hazards(scene, world, {
+  hit: (o, t, mv, x, y, z, ex) => MOVES[mv] && game.onHit(o, t, MOVES[mv], x, y, z, ex),
+  status: (o, t, ex) => applyStatusTo(o, t, ex),
+  foes: foesOf,
+  dodge: (t, o) => game.onDodge(t, o),
+  fx, sfx: (n, v) => sfx.play(n, v),
+});
+const clones = new Clones(scene);
+const perks = new Perks({
+  get game() { return game; },
+  spawn: (owner, spec) => spawnHazard(owner, spec),
+  hit: (o, t, mv, x, y, z, ex) => MOVES[mv] && game.onHit(o, t, MOVES[mv], x, y, z, ex),
+  foes: foesOf, later, fx, clones,
+  get cam() { return cam; },
+  sfx: (n, v) => sfx.play(n, v),
+  callout: (t, c, big) => callout(t, c, big),
+  colorOf: (f) => colorOf(f),
+  hurt: (f, n) => bonusDamage(f, n),
+  // Explosive Throw online: I was the one thrown, so my friend's game makes the blast
+  boomRemote: (v) => { if (online.on && v === player) net.send({ t: 'fx', k: 'boom', p: [v.pos.x, v.pos.y, v.pos.z] }); },
+});
+// a hazard owned by f: live (it can hit) if f is simulated here; mirrored to my friend's screen online
+const HZ_KEYS = ['k', 'look', 'x', 'y', 'z', 'dx', 'dz', 'vy', 'sp', 'range', 'r', 'r0', 'R', 'n', 'gap', 'dt', 'life', 'delay', 'tick', 'pierce', 'ret', 'mv', 'hy', 'x2', 'z2'];
+function spawnHazard(owner, spec) {
+  const h = hz.spawn(owner, spec, !owner.puppetMode);
+  if (online.on && net && owner === player) {
+    const out = {};
+    for (const k of HZ_KEYS) if (spec[k] !== undefined) out[k] = typeof spec[k] === 'number' ? Math.round(spec[k] * 1000) / 1000 : spec[k];
+    if (spec.on) out.on = spec.on === foe ? 'you' : 'me';
+    net.send({ t: 'fx', k: 'hz', s: out });
+  }
+  return h;
+}
+// a status effect from a zone (no damage): local fighters take it, my friend gets told
+function applyStatusTo(owner, t, ex) {
+  if (t.puppetMode) { if (online.on && net && owner === player) net.send({ t: 'st', ex: netEx(ex) }); return; }
+  t.applyStatus(ex, owner, !(online.on && online.practice));
+}
+// only plain, known hit flags go over the network
+function netEx(ex) {
+  const o = {};
+  if (!ex) return o;
+  for (const k of ['burn', 'stun', 'mark', 'blind', 'boom', 'bowl', 'kbMul', 'ln']) if (ex[k]) o[k] = +ex[k] || 0;
+  if (Array.isArray(ex.kb)) o.kb = [+ex.kb[0] || 0, +ex.kb[1] || 0];
+  return o;
+}
+function readEx(e) {
+  if (!e || typeof e !== 'object') return {};
+  const n = (v, hi) => Math.max(0, Math.min(hi, +v || 0));
+  const o = { burn: n(e.burn, 4), stun: n(e.stun, 2), mark: n(e.mark, 10), blind: n(e.blind, 4), boom: e.boom ? 1 : 0, bowl: e.bowl ? 1 : 0, ln: e.ln ? 1 : 0 };
+  if (e.kbMul) o.kbMul = Math.max(0.5, Math.min(2, +e.kbMul || 1));
+  if (Array.isArray(e.kb)) o.kb = [Math.max(-25, Math.min(25, +e.kb[0] || 0)), Math.max(-25, Math.min(25, +e.kb[1] || 0))];
+  return o;
+}
+function clearPerkFx() { hz.clear(); clones.clear(); timers.length = 0; }
 const cam = new CineCam(camera, world);
 const input = new Input($('stick'), $('knob'));
 const ai = new AI(foe, player);
@@ -259,7 +333,7 @@ function grantXP(xp, why = '') {
 const roundStats = { dmg: 0 };
 // XP for a finished round against the AI or a friend (not dummies, not practice)
 function awardRound(won) {
-  const counts = online.on ? !online.practice : settings.opp === 'fight';
+  const counts = online.on ? !online.practice : settings.opp === 'fight' && !training;
   if (!counts) return;
   const mul = online.on ? 1 : ({ easy: 0.75, normal: 1, hard: 1.5 }[settings.diff] || 1);
   grantXP(Math.round((25 + (won ? 35 : 0) + roundStats.dmg * 0.4) * mul), won ? 'round won' : 'round');
@@ -270,11 +344,11 @@ function resetPositions() {
   if (online.on) {
     foe.setClass(loadout(foeOnline.c, foeOnline.w), foeOnlineBuild());
   } else {
-    // Red's class (and, for classes with a choice, a random weapon)
-    const want = settings.foeCls === 'random' ? randomOf(CLASS_IDS) : settings.foeCls;
+    // Red's class (and, for classes with a choice, a random weapon). Training: a plain dummy.
+    const want = training ? 'brawler' : settings.foeCls === 'random' ? randomOf(CLASS_IDS) : settings.foeCls;
     const ws = weaponIds(want);
     const fl = loadout(want, ws.length ? randomOf(ws) : null);
-    foe.setClass(fl, aiBuild(fl));
+    foe.setClass(fl, training ? computeBuild(fl.id, fl, { level: 1 }) : aiBuild(fl));
   }
   roundStats.dmg = 0;
   if (online.on) {
@@ -290,6 +364,7 @@ function resetPositions() {
   ai.reset();
   ai.D = DIFFICULTY[settings.diff] || DIFFICULTY.normal;
   shots.clear();
+  clearPerkFx();
   cam.snap(player, foe);
   fx.clearMarks();
   combo.hits = 0; combo.t = 0; comboEl.classList.remove('show');
@@ -376,20 +451,24 @@ function countCombo(dmg) {
 // wall splats and ground bounces hurt a little too
 function bonusDamage(f, n) {
   if (online.on && online.practice) return;
-  f.hp = Math.max(fighting() ? 0 : 1, f.hp - n);
-  if (fighting() && f.hp <= 0 && !f.ko) { f.ko = true; knockout(f); }
+  if (f.puppetMode || f.ko) return; // my friend's screen handles their own health
+  f.lose(n, fighting());
+  if (f.risen) { f.risen = false; perks.phoenix(f); }
+  if (f.ko) knockout(f);
 }
 
 // ---------- game rules ----------
 const game = {
   paused: true, paint: INK, hitstop: 0, slowT: 0, slowScale: 0.25, timeScale: 1,
   sfx: (n, v) => sfx.play(n, v),
-  onHit(att, target, m, x, y, z) {
+  onHit(att, target, m, x, y, z, ex0) {
     let dx = target.pos.x - att.pos.x, dz = target.pos.z - att.pos.z;
     const l = Math.hypot(dx, dz);
     if (l < 0.01) { dx = Math.sin(att.yaw); dz = Math.cos(att.yaw); } else { dx /= l; dz /= l; }
+    // skill-tree perks add flags to the hit (burn, stun, explosive throws...)
+    const ex = { ...perks.extras(att, target, m), ...(ex0 || {}) };
     // later hits in a long combo do less damage; levels, tree perks and buffs scale it
-    const dmg = m.dmg * Math.max(0.4, 1 - 0.07 * target.comboHits) * att.dmgOut(target, m);
+    const dmg = m.dmg * Math.max(0.4, 1 - 0.07 * target.comboHits) * att.dmgOut(target, m) * (ex.mul || 1) + (ex.src ? 0 : att.spendStored());
 
     if (online.on) {
       // My hit on my friend: I decide it landed, they decide hit / block / parry on their side.
@@ -398,21 +477,24 @@ const game = {
       const guess = guarding && !m.guardBreak && !m.unblockable ? 'block' : 'hit';
       const id = ++online.hitId;
       online.pending.set(id, { dx, dz, x, y, z, guess });
-      net.send({ t: 'hit', id, mv: m.name, dx, dz, dmg, x, y, z });
+      net.send({ t: 'hit', id, mv: m.name, dx, dz, dmg, x, y, z, ex: netEx(ex) });
       att.gainUlt(guess === 'block' ? dmg * 0.3 : dmg);
       if (guess === 'block') fxBlock(x, y, z);
-      else { countCombo(dmg); roundStats.dmg += dmg; fxHit(target, m, x, y, z, dx, dz, true); }
+      else { countCombo(dmg); roundStats.dmg += dmg; fxHit(target, m, x, y, z, dx, dz, true); perks.landed(att, target, m, ex, x, y, z); }
       return guess;
     }
 
-    const res = target.receive(m, dx, dz, dmg, fighting());
+    const res = target.receive(m, dx, dz, dmg, fighting(), ex);
+    if (target.risen) { target.risen = false; perks.phoenix(target); }
     if (res === 'parry') {
       att.stagger(-dx, -dz); fxParry(target, x, y, z);
       if (target.mods.counter) { target.counterT = 0.12; target.counterFoe = att; }
+      perks.parried(target, att);
       return res;
     }
-    if (res === 'block') { att.gainUlt(dmg * 0.3); fxBlock(x, y, z); return res; }
+    if (res === 'block') { att.gainUlt(dmg * 0.3); fxBlock(x, y, z); perks.blocked(target, att, dmg); return res; }
     att.gainUlt(dmg);
+    target.applyStatus(ex, att, true);
     if (att === player) { countCombo(dmg); roundStats.dmg += dmg; }
     if (waves.on && att === player) {
       waves.addHit(dmg);
@@ -421,9 +503,12 @@ const game = {
     }
     fxHit(target, m, x, y, z, dx, dz, att === player);
     if (target.brokeGuard) callout('Guard break!', colorOf(att));
+    perks.landed(att, target, m, ex, x, y, z);
     if (target.ko) knockout(target);
     return res;
   },
+  callout(text, f, big) { callout(text, typeof f === 'string' ? f : colorOf(f), big); },
+  get cam() { return cam; },
   onDodge(dodger) {
     if (online.on) { sfx.play('dodge'); net.send({ t: 'fx', k: 'dodge' }); return; }
     if (dodger === player) {
@@ -450,7 +535,7 @@ const game = {
   onWallSplat(f, n) {
     fxSplat(f, n);
     if (online.on && f === player) net.send({ t: 'fx', k: 'splat', n });
-    bonusDamage(f, 4);
+    bonusDamage(f, f.bowlT > 0 ? 12 : 4); // Bowling (tree): thrown into a wall hurts three times as much
   },
   onBounce(f) {
     fxBounce(f);
@@ -503,6 +588,16 @@ const game = {
     victim.grabbedAt(hx, hy, hz, att.yaw);
     return true;
   },
+};
+
+game.perks = perks;
+// my grab holds my friend's fighter: tell their screen where to hang (20 times a second)
+let holdSentAt = 0;
+foe.onRemoteHold = (x, y, z, yaw) => {
+  const now = performance.now();
+  if (!online.on || !net || now - holdSentAt < 50) return;
+  holdSentAt = now;
+  net.send({ t: 'hold', p: [x, y, z], y: yaw });
 };
 
 function fxUlt(f, ab) {
@@ -607,14 +702,18 @@ function onNetMsg(m) {
       let res = 'miss';
       const grabbedOk = !mv.grab || player.state === 'grabbed';
       if (grabbedOk && (player.hittable() || player.state === 'grabbed') && !round.over) {
-        const dmg = online.practice ? 0 : Math.min(30, Math.max(0, num(m.dmg)));
-        res = player.receive(mv, dx / len, dz / len, dmg, !online.practice);
+        const dmg = online.practice ? 0 : Math.min(40, Math.max(0, num(m.dmg)));
+        const ex = readEx(m.ex);
+        res = player.receive(mv, dx / len, dz / len, dmg, !online.practice, ex);
+        if (player.risen) { player.risen = false; perks.phoenix(player); }
         if (res === 'parry') {
           fxParry(player, x, y, z);
           if (player.mods.counter) { player.counterT = 0.12; player.counterFoe = foe; }
+          perks.parried(player, foe);
         }
-        else if (res === 'block') fxBlock(x, y, z);
+        else if (res === 'block') { fxBlock(x, y, z); perks.blocked(player, foe, dmg); }
         else {
+          player.applyStatus(ex, foe, !online.practice);
           fxHit(player, mv, x, y, z, dx / len, dz / len, false);
           if (player.brokeGuard) { callout('Guard break!', colorOf(foe)); net.send({ t: 'fx', k: 'gbreak' }); }
           if (player.ko) knockout(player);
@@ -623,6 +722,14 @@ function onNetMsg(m) {
       net.send({ t: 'hitres', id: m.id, res });
       break;
     }
+    case 'hold': { // my friend is carrying me around in a grab
+      const p = Array.isArray(m.p) ? m.p.map((v) => +v || 0) : null;
+      if (p && player.state === 'grabbed' && player.grab) { player.grab.x = p[0]; player.grab.y = p[1]; player.grab.z = p[2]; player.grab.t = Math.max(player.grab.t, 0.35); player.yaw = (+m.y || 0) + Math.PI / 2; }
+      break;
+    }
+    case 'st': // a status from my friend's smoke or zone
+      player.applyStatus(readEx(m.ex), foe, !online.practice);
+      break;
     case 'hitres': { // what my hit actually did
       const p = online.pending.get(m.id);
       online.pending.delete(m.id);
@@ -653,6 +760,23 @@ function onNetMsg(m) {
         fxBlink({ x, y, z }, foe.pos);
       } else if (m.k === 'gbreak') callout('Guard break!', colorOf(player));
       else if (m.k === 'smoke') fxSmoke(foe);
+      else if (m.k === 'hz' && m.s && typeof m.s === 'object' && typeof m.s.k === 'string') {
+        // a perk effect my friend made: draw it here (their game decides what it hits)
+        const spec = {};
+        for (const k of HZ_KEYS) {
+          const v = m.s[k];
+          if (typeof v === 'number' && Number.isFinite(v)) spec[k] = Math.max(-60, Math.min(60, v));
+          else if (typeof v === 'string' && v.length < 24) spec[k] = v;
+          else if (typeof v === 'boolean') spec[k] = v;
+        }
+        if (m.s.on === 'you') spec.on = player; else if (m.s.on === 'me') spec.on = foe;
+        hz.spawn(foe, spec, false);
+      } else if (m.k === 'boom' && Array.isArray(m.p)) {
+        // I threw my friend and they exploded on landing: the blast is mine to run
+        const [x, y, z] = m.p.map((v) => +v || 0);
+        spawnHazard(player, { k: 'ring', look: 'fire', x, y, z, r0: 0.3, R: 3, life: 0.25, mv: 'boomBlast' });
+        fx.puff(x, y + 0.4, z, 1.3, 6, COL.fire, 0.7); sfx.play('boom', 1);
+      }
       else if (m.k === 'cry') fxCry(foe);
       break;
     case 'ko': // my friend got knocked out
@@ -695,6 +819,7 @@ function wanderCtrl(dt) {
   return { mx: (dx / d) * 0.55, mz: (dz / d) * 0.55, jump: Math.random() < dt * 0.35, jumpHeld: true };
 }
 function foeCtrl(dt) {
+  if (training) return {}; // a training dummy stands still
   if (settings.opp === 'fight') return round.over ? {} : ai.update(dt);
   if (settings.opp === 'wander') return wanderCtrl(dt);
   return {};
@@ -789,6 +914,7 @@ function startWaves() {
   foe.setVisible(false);
   ai.reset();
   shots.clear(); fx.clearMarks();
+  clearPerkFx();
   round.over = false;
   waves.start();
   player.foesNear = () => waves.alive();
@@ -807,6 +933,7 @@ function startWaves() {
 function stopWaves() {
   if (!waves.on) return;
   waves.stop();
+  clearPerkFx();
   player.foesNear = null;
   target = null;
   foe.setVisible(true);
@@ -901,6 +1028,7 @@ menuEl.addEventListener('click', (e) => {
 });
 addEventListener('keydown', (e) => {
   if (e.code === 'Escape' || e.code === 'KeyP') {
+    if (training && menuEl.hidden) { endTraining(); return; }
     if (!startEl.hidden || !netEl.hidden) return;
     if (menuEl.hidden) openMenu(); else closeMenu();
   }
@@ -1009,7 +1137,7 @@ function endOnline(message) {
   const was = online.on;
   if (net) { const n = net; net = null; n.close(); }
   online.on = false; online.fair = false; online.pending.clear();
-  snaps.clear(); shots.clear();
+  snaps.clear(); shots.clear(); clearPerkFx();
   foe.puppetMode = false; foe.ghostNet = false; foe.atk = null;
   if (!was && !message) return;
   setColors(false);
@@ -1051,6 +1179,7 @@ function drawWeaponButtons() {
 // put my current class + weapon on my fighter (mid-match too: health keeps its share)
 function applyMine() {
   player.setClass(myLoadout(), myBuild()); labelSkills(); drawNames();
+  document.body.dataset.pc = settings.cls;
   if (online.on && net) net.send(clsMsg('cls'));
 }
 // my class, weapon, level and build, for my friend's screen
@@ -1098,11 +1227,55 @@ labelSkills();
 // ---------- skills screen ----------
 let skillsFrom = 'start';
 const skillsUI = new SkillsUI({
-  progress,
+  progress, sfx,
   loadoutOf: (id) => loadout(id, myWeapon(id)),
   onChange: (id) => { renderClasses(); if (id === settings.cls) applyMine(); },
   onClose: () => { if (skillsFrom === 'menu') menuEl.hidden = false; else startEl.hidden = false; },
+  onTry: (id) => startTraining(id),
+  canTry: () => !online.on,
 });
+
+// ---------- the training room: try one skill-tree node on a dummy ----------
+function startTraining(nodeId) {
+  const e = nodeById(nodeId);
+  if (!e || online.on) return;
+  stopWaves();
+  training = { node: nodeId, cls: e.cls, from: skillsFrom };
+  menuEl.hidden = true; startEl.hidden = true; skillsUI.el.hidden = true; $('unlock').hidden = true;
+  $('trainName').textContent = e.node.name;
+  $('trainBar').hidden = false;
+  document.body.classList.add('training');
+  document.body.dataset.pc = e.cls;
+  round.n = 1; round.winsP = round.winsF = 0; drawWins();
+  resetPositions();
+  drawMode();
+  player.ult = 100;
+  game.paused = false; game.slowT = 0; input.enabled = true;
+  callout(e.node.name, colorOf(player), true);
+}
+function endTraining() {
+  if (!training) return;
+  const t = training;
+  training = null;
+  $('trainBar').hidden = true;
+  document.body.classList.remove('training');
+  document.body.dataset.pc = settings.cls;
+  game.paused = true; input.enabled = false; input.releaseAll();
+  resetPositions();
+  drawMode();
+  skillsFrom = t.from || 'start';
+  skillsUI.open(t.cls, t.node);
+}
+$('trainBack').addEventListener('click', endTraining);
+// one-time notice: the trees were redesigned
+if (progress.notice) {
+  $('notice').hidden = false;
+  $('noticeOk').addEventListener('click', () => { $('notice').hidden = true; progress.seenNotice(); });
+  $('noticeGo').addEventListener('click', () => {
+    $('notice').hidden = true; progress.seenNotice();
+    sfx.unlock(); startEl.hidden = true; skillsFrom = 'start'; skillsUI.open(settings.cls);
+  });
+}
 $('skillsBtn').addEventListener('click', () => { sfx.unlock(); startEl.hidden = true; skillsFrom = 'start'; skillsUI.open(settings.cls); });
 layout.onDone = () => { menuEl.hidden = false; };
 
@@ -1213,6 +1386,11 @@ function stepSim(rdt, inp) {
       separate(player, foe, false);
     }
   }
+  if (training && sdt > 0 && player.state !== 'skill') {
+    // the training room keeps your skills ready
+    player.cd[0] = Math.min(player.cd[0], 0.6); player.cd[1] = Math.min(player.cd[1], 0.6);
+    if (player.ult < 100) player.ult = Math.min(100, player.ult + 70 * sdt);
+  }
   if (sdt > 0) {
     const busy = waves.on ? waves.alive().some((f) => f.state === 'launched' || f.state === 'hitstun') : foe.state === 'launched' || foe.state === 'hitstun';
     if (combo.t > 0 && !busy) combo.t -= sdt;
@@ -1221,6 +1399,15 @@ function stepSim(rdt, inp) {
     if (!online.on && !waves.on && !fighting() && foe.state === 'move' && combo.t <= 0) foe.hp = foe.maxHp;
   }
   shots.update(sdt, game);
+  // perk timers, hazards and clones run on game time (they freeze in hitstop and slow down in slow motion)
+  if (sdt > 0) {
+    for (let i = timers.length - 1; i >= 0; i--) {
+      const tm = timers[i];
+      if ((tm.t -= sdt) <= 0) { timers.splice(i, 1); try { tm.fn(); } catch (e) { console.error(e); } }
+    }
+  }
+  hz.update(sdt);
+  if (sdt > 0) clones.update(sdt, foesOf);
   return sdt;
 }
 
@@ -1290,4 +1477,4 @@ function frame(now) {
   if (fpsAcc > 0.5) { fpsEl.textContent = `${Math.round(fpsN / fpsAcc)} fps`; fpsAcc = 0; fpsN = 0; }
 }
 requestAnimationFrame(frame);
-window.__sf = { MOVES, player, foe, dummy: foe, cam, game, input, ai, round, settings, online, layout, shots, CLASSES, pickWeapon, pickClass, progress, skillsUI, applyMine, resetPositions, startRound, waves, startWaves, stopWaves, cycleTarget, get target() { return target; }, get net() { return net; } };
+window.__sf = { startTraining, endTraining, get training() { return training; }, hz, clones, perks, timers, later, spawnHazard, MOVES, player, foe, dummy: foe, cam, game, input, ai, round, settings, online, layout, shots, CLASSES, pickWeapon, pickClass, progress, skillsUI, applyMine, resetPositions, startRound, waves, startWaves, stopWaves, cycleTarget, get target() { return target; }, get net() { return net; } };

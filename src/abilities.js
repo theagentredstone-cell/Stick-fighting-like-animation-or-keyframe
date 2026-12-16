@@ -25,16 +25,35 @@ const escaped = (foe, s) => !foe || (foe.puppetMode ? !!s.broken : foe.state !==
 // reach out and try to grab: shared by Grab and Suplex. Returns true when the grab connects.
 function reachGrab(f, foe, game, s) {
   const d = f.dir;
+  const stretch = f.perks && f.perks.has('b_stretch');
   if (s.t < 0.16) { f.vel.x = d.x * 6; f.vel.z = d.z * 6; } else f.friction(1 / 60, 12);
+  if (stretch && foe) {
+    // Stretch Grab: the stick arms reach out toward them
+    const r = rel(f, foe);
+    f.face(foe, 4.5);
+    f.stretchK = clamp(1 + Math.max(0, Math.min(r.d, 3.4) - 0.7) * 0.75 * Math.min(1, s.t / 0.1), 1, 3);
+  }
   if (s.t > 0.07 && foe) {
     const r = rel(f, foe);
     const busy = foe.state === 'attack' && foe.atk && foe.atk.ph === 1; // loses to attacks
-    if (r.d < 1.45 + f.mods.grabR && Math.abs(r.dy) < 1.2 && foe.hittable() && foe.iframes <= 0 && !busy) {
-      if (game.grab(f, foe)) { s.ht = s.t; f.vel.set(0, 0, 0); game.sfx('block'); return true; }
+    const guardWall = foe.perks && foe.perks.has('k_unbreak') && (foe.state === 'guard' || foe.state === 'blockstun');
+    if (r.d < 1.45 + f.mods.grabR && Math.abs(r.dy) < 1.2 && foe.hittable() && foe.iframes <= 0 && !busy && !guardWall) {
+      if (game.grab(f, foe)) { s.ht = s.t; f.vel.set(0, 0, 0); game.sfx('block'); s.broken = false; return true; }
     }
   }
-  if (s.t > 0.3) { s.phase = 'miss'; s.ht = s.t; }
+  if (s.t > (stretch ? 0.36 : 0.3)) { s.phase = 'miss'; s.ht = s.t; }
   return false;
+}
+
+// Chain Grab (tree): snatch them again right after a throw
+function regrab(f, foe, game, s) {
+  if (!f.perks || !f.perks.has('b_chain') || s.chained || !foe || foe.ko || !foe.hittable()) return false;
+  if (Math.hypot(foe.pos.x - f.pos.x, foe.pos.z - f.pos.z) > 3.5) return false;
+  s.chained = true;
+  if (!game.grab(f, foe)) return false;
+  s.broken = false;
+  game.callout?.('Chain grab!', f);
+  return true;
 }
 
 // ---------------- Brawler ----------------
@@ -81,6 +100,7 @@ const pound = {
       const r = rel(f, foe);
       if (r.d < R && r.dy > -0.6 && r.dy < 1.8) f.hitDirect(foe, game, 'pound');
     }
+    game.perks?.ev(f, 'poundLand', { x: f.pos.x, y: f.pos.y, z: f.pos.z, R });
   },
   pose(f, s) {
     if (s.phase === 'hop') return { p: PP.hop, rate: 20 };
@@ -92,18 +112,38 @@ const pound = {
 
 const grab = {
   id: 'grab', name: 'Grab', label: 'Grab', cd: 7,
-  start(f, foe, game, s) { f.face(foe, 3); s.phase = 'reach'; },
-  update(f, foe, game, s) {
+  start(f, foe, game, s) { f.face(foe, f.perks && f.perks.has('b_stretch') ? 4.5 : 3); s.phase = 'reach'; },
+  update(f, foe, game, s, dt) {
     const d = f.dir;
     if (s.phase === 'reach') {
-      if (reachGrab(f, foe, game, s)) s.phase = 'hold';
+      if (reachGrab(f, foe, game, s)) { s.phase = f.perks && f.perks.has('b_swing') ? 'swing' : 'hold'; s.swung = new Set(); s.rev = 0; }
     } else if (s.phase === 'hold') {
       f.vel.set(0, 0, 0);
       if (escaped(foe, s)) { s.phase = 'miss'; s.ht = s.t; return false; }
-      if (foe && foe.state === 'grabbed') foe.holdAt(f.pos.x + d.x * 0.45, f.pos.y + 1.75, f.pos.z + d.z * 0.45, f.yaw);
+      if (foe && (foe.state === 'grabbed' || foe.puppetMode)) foe.holdAt(f.pos.x + d.x * 0.45, f.pos.y + 1.75, f.pos.z + d.z * 0.45, f.yaw);
       if (s.t - s.ht > 0.38) {
         s.phase = 'toss'; s.ht = s.t;
         if (foe) f.hitDirect(foe, game, 'throw', true);
+        if (regrab(f, foe, game, s)) { s.phase = 'hold'; s.ht = s.t + 0.05; }
+      }
+    } else if (s.phase === 'swing') {
+      // Giant Swing: spin them around, smashing anyone close, then hurl them
+      f.vel.set(0, 0, 0);
+      if (escaped(foe, s)) { s.phase = 'miss'; s.ht = s.t; return false; }
+      const k = s.t - s.ht;
+      f.yaw += (6 + Math.min(10, k * 16)) * (dt || 1 / 60);
+      const R = 1.55 * f.scale, hx = f.pos.x + Math.sin(f.yaw) * R, hz = f.pos.z + Math.cos(f.yaw) * R;
+      if (foe) foe.holdAt(hx, f.pos.y + 1.15 * f.scale, hz, f.yaw);
+      const rev = Math.floor(k / 0.38);
+      if (rev !== s.rev) { s.rev = rev; s.swung.clear(); game.sfx('swing', 1); }
+      for (const o of f.foesNear ? f.foesNear() : []) {
+        if (!o || o === foe || s.swung.has(o) || !o.hittable()) continue;
+        if (Math.hypot(o.pos.x - hx, o.pos.z - hz) < 1.6 && Math.abs(o.pos.y - f.pos.y) < 2) { s.swung.add(o); f.hitDirect(o, game, 'swingHit'); }
+      }
+      if (k > 1.15) {
+        s.phase = 'toss'; s.ht = s.t;
+        if (foe) f.hitDirect(foe, game, 'swingThrow', true);
+        game.cam?.addTrauma(0.4);
       }
     } else if (s.phase === 'toss') return s.t - s.ht > 0.28;
     else if (s.phase === 'miss') return s.t - s.ht > 0.25;
@@ -111,6 +151,7 @@ const grab = {
   },
   pose(f, s) {
     if (s.phase === 'hold') return { p: PP.lift, rate: 16 };
+    if (s.phase === 'swing') return { p: PP.reach, rate: 20 };
     if (s.phase === 'toss') return { p: PP.toss, rate: 30 };
     return { p: PP.reach, rate: 28 };
   },
@@ -152,6 +193,7 @@ const rage = {
         s.hitDone = true;
         const r = foe ? rel(f, foe) : null;
         if (r && r.d < 2.2 && Math.abs(r.dy) < 1.8) f.hitDirect(foe, game, 'rushEnd');
+        game.perks?.ev(f, 'rageEnd');
       }
       return s.t - s.ut > 0.5;
     }
@@ -493,14 +535,18 @@ const TP = {
 };
 
 // a rushing skill: run forward, hit the first thing in front, stop
-function rush(f, foe, game, s, move, speed, maxT, reach) {
+function rush(f, foe, game, s, move, speed, maxT, reach, opt = {}) {
   const d = f.dir;
   if (s.phase === 'run') {
+    if (opt.steer && Math.hypot(f.move.x, f.move.z) > 0.2) f.turnTo(Math.atan2(f.move.x, f.move.z), 5, 1 / 60);
     f.vel.x = d.x * speed; f.vel.z = d.z * speed;
     if (s.t > 0.04) {
       for (const t of f.foesNear ? f.foesNear() : [foe]) {
-        const res = t && f.strikeSphere(t, game, move, reach, 1.2, 0.85);
-        if (res) { s.phase = 'recover'; s.rt = s.t; f.vel.x *= 0.12; f.vel.z *= 0.12; break; }
+        if (!t || (s.hitSet && s.hitSet.has(t))) continue;
+        const res = f.strikeSphere(t, game, move, reach, 1.2, 0.85, opt.ex);
+        if (!res) continue;
+        if (opt.pierce) { (s.hitSet || (s.hitSet = new Set())).add(t); continue; } // keep plowing through
+        s.phase = 'recover'; s.rt = s.t; f.vel.x *= 0.12; f.vel.z *= 0.12; break;
       }
     }
     if (s.phase === 'run' && s.t > maxT) { s.phase = 'recover'; s.rt = s.t; }
@@ -513,7 +559,10 @@ function rush(f, foe, game, s, move, speed, maxT, reach) {
 const charge = {
   id: 'charge', name: 'Shoulder Charge', label: 'Charge', cd: 6,
   start(f, foe, game, s) { f.face(foe, 10); s.phase = 'run'; f.armor = true; game.sfx('dash'); },
-  update(f, foe, game, s) { return rush(f, foe, game, s, 'shoulder', 20, 0.45, 0.95); },
+  update(f, foe, game, s) {
+    const plow = f.perks && f.perks.has('b_unstop');
+    return rush(f, foe, game, s, 'shoulder', 20, plow ? 0.62 : 0.45, 0.95, plow ? { pierce: true, ex: { kb: [21, 4], ln: 1 } } : {});
+  },
   end(f) { f.armor = false; },
   pose(f, s) { return { p: s.phase === 'run' ? TP.shoulder : PP.toss, rate: 30 }; },
   aiWhen: (f, foe, d) => d > 2.5 && d < 9,
@@ -529,7 +578,7 @@ const suplex = {
     } else if (s.phase === 'lift') {
       f.vel.set(0, 0, 0);
       if (escaped(foe, s)) { s.phase = 'miss'; s.ht = s.t; return false; }
-      if (foe && foe.state === 'grabbed') foe.holdAt(f.pos.x + d.x * 0.15, f.pos.y + 2.25, f.pos.z + d.z * 0.15, f.yaw);
+      if (foe && (foe.state === 'grabbed' || foe.puppetMode)) foe.holdAt(f.pos.x + d.x * 0.15, f.pos.y + 2.25, f.pos.z + d.z * 0.15, f.yaw);
       if (s.t - s.ht > 0.32) {
         s.phase = 'slam'; s.ht = s.t;
         if (foe) {
@@ -538,8 +587,10 @@ const suplex = {
         }
         game.shock(f, f.pos.x - d.x * 1.1, f.pos.y, f.pos.z - d.z * 1.1, 1.6);
       }
-    } else if (s.phase === 'slam') return s.t - s.ht > 0.4;
-    else if (s.phase === 'miss') return s.t - s.ht > 0.25;
+    } else if (s.phase === 'slam') {
+      if (s.t - s.ht > 0.22 && regrab(f, foe, game, s)) { s.phase = 'lift'; s.ht = s.t; return false; }
+      return s.t - s.ht > 0.4;
+    } else if (s.phase === 'miss') return s.t - s.ht > 0.25;
     return false;
   },
   pose(f, s) {
@@ -686,7 +737,54 @@ const cry = {
   aiWhen: (f, foe, d) => d < 7 && f.buffT <= 0,
 };
 
-export const ABILITIES = { pound, grab, rage, kunai, step, cuts, strikes, bash, whirl, judgment, charge, suplex, smoke, grapple, lance, cry };
+// Piledriver (tree): the air slam grabs them, flips them over and dives into the floor
+const pile = {
+  id: 'pile', name: 'Piledriver', label: 'Pile', cd: 0,
+  start(f, foe, game, s) {
+    s.phase = 'catch'; s.grav = 0;
+    if (!foe || !game.grab(f, foe)) { s.phase = 'done'; s.grav = 1; return; }
+    s.broken = false;
+    f.vel.set(0, 5, 0); f.grounded = false; f.pos.y += 0.02;
+    game.sfx('grab');
+  },
+  update(f, foe, game, s) {
+    if (s.phase === 'done') return s.t > 0.15;
+    if (s.phase === 'recover') return s.t - s.rt > 0.35;
+    if (escaped(foe, s)) { s.phase = 'done'; s.grav = 1; return false; }
+    const d = f.dir;
+    if (s.phase === 'catch') {
+      f.vel.set(0, s.t < 0.12 ? 5 : 0, 0);
+      if (foe) foe.holdAt(f.pos.x + d.x * 0.25, f.pos.y + 2.2, f.pos.z + d.z * 0.25, f.yaw);
+      if (s.t > 0.2) s.phase = 'dive';
+    } else if (s.phase === 'dive') {
+      f.vel.set(0, -30, 0);
+      if (foe) foe.holdAt(f.pos.x + d.x * 0.25, f.pos.y + 0.6, f.pos.z + d.z * 0.25, f.yaw);
+      if (f.grounded) this.land(f, game, s);
+      if (s.t > 1.6) return true;
+    }
+    return false;
+  },
+  land(f, game, s) {
+    if (s.phase !== 'dive') return;
+    s.phase = 'recover'; s.rt = s.t; s.grav = 1;
+    f.vel.set(0, 0, 0);
+    const foe = s.foe;
+    if (foe) {
+      foe.holdAt(f.pos.x, f.pos.y + 0.3, f.pos.z, f.yaw);
+      f.hitDirect(foe, game, 'piledriver', true);
+    }
+    game.shock(f, f.pos.x, f.pos.y, f.pos.z, 2.6, true);
+    game.callout?.('Piledriver!', f);
+  },
+  pose(f, s) {
+    if (s.phase === 'catch') return { p: PP.lift, rate: 22 };
+    if (s.phase === 'dive') return { p: PP.dive, rate: 26 };
+    return { p: PP.slam, rate: 26 };
+  },
+  aiWhen: () => false,
+};
+
+export const ABILITIES = { pound, grab, rage, kunai, step, cuts, strikes, bash, whirl, judgment, charge, suplex, smoke, grapple, lance, cry, pile };
 
 // ---------------- projectiles (kunai) ----------------
 // The thrower's game owns its projectiles and decides hits; the other screen only shows them.
