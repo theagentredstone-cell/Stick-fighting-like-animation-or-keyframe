@@ -27,7 +27,7 @@ export class CineCam {
     this.look = new THREE.Vector3(0, 1.2, 0);
     this.trauma = 0; this.fovKick = 0; this.fov = 60; this.baseFov = 60;
     this.cine = null; this.preset = CAM_PRESETS.normal; this.shakeOn = true;
-    this.vpitch = 0; this.obstruct = 0; this.colDist = 6;
+    this.vpitch = 0; this.obstruct = 0; this.colDist = 6; this.occl = 0;
   }
 
   setAspect(a) {
@@ -93,7 +93,14 @@ export class CineCam {
     const wantYaw = this.baseYaw + this.manualYaw + (c ? c.yaw * cw : 0);
     this.yaw = wrap(this.yaw + wrap(wantYaw - this.yaw) * damp(9, dt));
 
+    // Is the foe hiding behind you on screen? (measured with last frame's camera)
+    v1.set(P.x, P.y + 1.1, P.z).project(this.cam);
+    v2.set(O.x, O.y + 1.1, O.z).project(this.cam);
+    const hidden = d < 8 && v2.z > v1.z && Math.abs(v2.x - v1.x) < (this.portrait ? 0.3 : 0.16) && Math.abs(v2.y - v1.y) < 0.5;
+    this.occl += ((hidden ? 1 : 0) - this.occl) * damp(hidden ? 4 : 1.2, dt);
+
     let pitch = 0.27 + this.manualPitch + (c ? c.pitch * cw : 0);
+    pitch += this.occl * E * (this.portrait ? 0.24 : 0.14); // look from higher up so both show
     pitch -= clamp(dy * 0.05, -0.2, 0.25) * E; // look up at a foe above you
     if (this.portrait) pitch += 0.13;
     // falling: tilt down to show where you'll land. Rising: tilt up a little.
@@ -123,7 +130,7 @@ export class CineCam {
 
     // over-the-shoulder offset (you sit left of center, the foe right)
     const rx = -Math.cos(this.yaw), rz = Math.sin(this.yaw);
-    const shoulder = 0.85 * (0.35 + 0.65 * E) * (this.portrait ? 0.55 : 1);
+    const shoulder = 0.85 * (0.35 + 0.65 * E) * (this.portrait ? 0.75 : 1) * (1 + 0.8 * this.occl);
     const fx = Math.sin(this.yaw) * Math.cos(pitch), fy = -Math.sin(pitch), fz = Math.cos(this.yaw) * Math.cos(pitch);
     const lx = this.look.x + rx * shoulder * 0.45, ly = this.look.y, lz = this.look.z + rz * shoulder * 0.45;
     let cx = lx - fx * this.dist + rx * shoulder * 0.55;

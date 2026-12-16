@@ -67,7 +67,7 @@ const P = {
 
 // ---------- moves ----------
 // t: [startup, active, recovery] seconds. kb: [push away, push up]. reach/h/r: hit sphere.
-const MOVES = {
+export const MOVES = {
   jab: { t: [0.05, 0.07, 0.17], dmg: 4, reach: 1.05, h: 1.4, r: 0.6, kb: [2.5, 0], stun: 0.32, lunge: 7, next: 'cross', shake: 0.2,
     wind: pose({ bodyY: 0.9, pitch: 0.08, twist: -0.25, aLx: -0.9, aLz: 0.3, eL: -2.3, aRx: -0.6, aRz: 0.35, eR: -2.2,
       lLx: -0.35, lLz: 0.1, kL: 0.35, lRx: 0.3, lRz: 0.12, kR: 0.35 }),
@@ -815,6 +815,48 @@ export class Fighter {
       this.root.updateMatrixWorld(true);
       this.onGhost?.(this);
     }
+  }
+
+  // ---------- online ----------
+  snapshot(seq) {
+    const r = (v) => Math.round(v * 1000) / 1000;
+    return {
+      s: seq, t: performance.now(),
+      p: [r(this.pos.x), r(this.pos.y), r(this.pos.z)], v: [r(this.vel.x), r(this.vel.y), r(this.vel.z)],
+      y: r(this.yaw), st: this.state, g: this.grounded ? 1 : 0, c: Array.from(this.cur, r),
+      hp: r(this.hp), ko: this.ko ? 1 : 0, i: this.iframes > 0 ? 1 : 0, f: this.flash > 0 ? 1 : 0, ch: this.comboHits,
+    };
+  }
+
+  // Drive this fighter from the other player's snapshots instead of simulating it.
+  puppet(sm, dt, world) {
+    this.time += dt;
+    if (sm) {
+      const { a, b, k, ex } = sm;
+      const L = (x, y) => x + (y - x) * k;
+      this.pos.set(L(a.p[0], b.p[0]) + b.v[0] * ex, L(a.p[1], b.p[1]) + b.v[1] * ex, L(a.p[2], b.p[2]) + b.v[2] * ex);
+      this.vel.set(L(a.v[0], b.v[0]), L(a.v[1], b.v[1]), L(a.v[2], b.v[2]));
+      this.yaw = a.y + wrap(b.y - a.y) * k;
+      const s = k < 0.5 ? a : b;
+      if (s.st !== this.state) { this.state = s.st; this.st = 0; } else this.st += dt;
+      this.grounded = !!s.g; this.hp = b.hp; this.ko = !!b.ko;
+      this.iframes = s.i ? 1 : 0; this.flash = s.f ? 0.05 : 0; this.comboHits = s.ch || 0;
+      for (let i = 0; i < this.cur.length; i++) {
+        this.cur[i] = i === I.pitch || i === I.spin ? a.c[i] + wrap(b.c[i] - a.c[i]) * k : L(a.c[i], b.c[i]);
+      }
+      if (ex > 0) world.resolveXZ(this.pos, this.r, this.h);
+    }
+    const gy = world.groundAt(this.pos.x, this.pos.z, 0.05, this.pos.y + 0.01);
+    if (this.pos.y < gy) this.pos.y = gy;
+    const sc = clamp(1 - (this.pos.y - gy) / 8, 0.35, 1);
+    this.shadow.position.set(this.pos.x, gy + 0.015, this.pos.z);
+    this.shadow.scale.setScalar(sc);
+    this.shadow.material.opacity = 0.42 * sc;
+    this.applyPose(dt);
+  }
+
+  setColor(hex) {
+    this.mat.color.setHex(hex);
   }
 
   reset(x, z, yaw) {

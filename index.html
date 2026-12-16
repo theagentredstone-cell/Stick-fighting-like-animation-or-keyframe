@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Stick fighter prototype</title>
-<meta name="claude:search" content="A 3D stick figure fighting game prototype that runs in the browser with touch controls, keyboard or a game controller. You fight a red stick figure opponent that attacks, blocks and dodges back, with combos, parries, chase moves, wall runs and ledge climbing in a graph-paper arena under a cinematic third-person camera. Similar to arena brawlers and close third-person action games.">
+<meta name="claude:search" content="A 3D stick figure fighting game prototype that runs in the browser with touch controls, keyboard or a game controller. Fight a red stick figure that attacks, blocks and dodges back, or host a room code and fight a friend online, with combos, parries, chase moves, wall runs and ledge climbing in a graph-paper arena under a cinematic third-person camera. Similar to arena brawlers and close third-person action games.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -52,6 +52,21 @@ body.fight .chip{display:none}
 #hint{position:fixed;left:50%;top:calc(54px + env(safe-area-inset-top));transform:translateX(-50%);background:#15171f;color:#f2b705;font:800 14px Nunito,sans-serif;padding:7px 14px;border-radius:999px;opacity:0;transition:opacity .1s;pointer-events:none;white-space:nowrap}
 #hint.show{opacity:1}
 #callout.big{font-size:44px}
+#mode{display:none;position:fixed;left:50%;top:calc(50px + env(safe-area-inset-top));transform:translateX(-50%);background:rgba(21,23,31,.82);color:#f6f2e8;font:800 12px/1 Nunito,sans-serif;padding:6px 12px;border-radius:999px;pointer-events:none;white-space:nowrap}
+body.online #mode{display:block}
+body.online #hint{top:calc(80px + env(safe-area-inset-top))}
+body.guest .bar.p i b{background:var(--red)}body.guest .bar.f i b{background:var(--blue)}
+body.guest .bar.p .lbl small{color:var(--red)}body.guest .bar.f .lbl small{color:var(--blue)}
+body.guest #arrow{border-left-color:var(--blue)}
+.err{color:var(--red)!important;font-weight:700}
+.note{font-size:14px;margin:6px 0 0}
+.code{font:400 44px/1 'Permanent Marker',cursive;letter-spacing:8px;color:var(--blue);margin:0}
+.joinrow{display:flex;gap:8px;flex-wrap:wrap}
+.joinrow input{flex:1 1 120px;min-height:48px;border:2px solid var(--line);border-radius:12px;background:transparent;color:var(--ink);font:800 22px Nunito,sans-serif;letter-spacing:6px;text-transform:uppercase;padding:0 12px;-webkit-user-select:text;user-select:text}
+.joinrow input:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.joinrow .primary{flex:0 0 auto}
+#net a{color:var(--blue);font-weight:800;overflow-wrap:anywhere}
+.seg button:disabled{opacity:.55;cursor:not-allowed}
 #arrow{position:fixed;left:0;top:0;width:0;height:0;border-top:13px solid transparent;border-bottom:13px solid transparent;border-left:22px solid var(--red);filter:drop-shadow(2px 2px 0 #15171f);opacity:0;pointer-events:none;transition:opacity .2s}
 #arrow.show{opacity:1}
 
@@ -104,11 +119,12 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
 <body>
 <canvas id="game"></canvas>
 
-<div class="chip">Prototype 2 · training<span id="fps"></span></div>
+<div class="chip">Prototype 3 · training<span id="fps"></span></div>
 <div id="bars">
   <div class="bar p"><div class="lbl"><span>You</span><small id="winsP"></small></div><i><em id="hpPt"></em><b id="hpP"></b></i></div>
-  <div class="bar f"><div class="lbl"><span>Red</span><small id="winsF"></small></div><i><em id="hpFt"></em><b id="hpF"></b></i></div>
+  <div class="bar f"><div class="lbl"><span id="nameF">Red</span><small id="winsF"></small></div><i><em id="hpFt"></em><b id="hpF"></b></i></div>
 </div>
+<div id="mode"></div>
 <div id="hint">Dash or Jump to chase!</div>
 <button id="gear" class="ui" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>
 <div id="combo"><b id="hits">0</b><span>hits</span><small id="dmg"></small></div>
@@ -126,7 +142,8 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
 <div id="start" class="overlay ui">
   <div class="card">
     <h1>Stick <em>fighter</em></h1>
-    <p>Prototype 2: Red fights back now. Guard, parry and dodge, then chase them through the air. Turn your phone sideways for the best view. Opponent and difficulty are in settings.</p>
+    <p>Prototype 3: fight Red, or play a friend online with a room code. Guard, parry and dodge, then chase them through the air. Turn your phone sideways for the best view. Opponent and difficulty are in settings.</p>
+    <p id="startMsg" class="err" hidden></p>
     <div class="cols">
       <div>
         <h2>Touch</h2>
@@ -157,7 +174,7 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
       <li><b>Jump at a wall while holding toward it</b>: run up it, then wall jump. Ledges you almost reach get climbed</li>
     </ul>
     <p id="err" hidden></p>
-    <div class="row sticky"><button id="go" class="primary" disabled>Loading…</button></div>
+    <div class="row sticky"><button id="go" class="primary" disabled>Loading…</button><button id="online" class="ghost">Play online</button></div>
   </div>
 </div>
 
@@ -166,8 +183,14 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
     <h1>Settings</h1>
     <div class="setting"><span>Camera motion</span><div class="seg"><button data-set="cam" data-val="calm">Calm</button><button data-set="cam" data-val="normal">Normal</button><button data-set="cam" data-val="wild">Wild</button></div></div>
     <div class="setting"><span>Screen shake</span><div class="seg"><button data-set="shake" data-val="on">On</button><button data-set="shake" data-val="off">Off</button></div></div>
+    <div id="onlineSet" hidden>
+      <div class="setting"><span>Online match</span><div class="seg"><button data-match="practice">Practice</button><button data-match="rounds">Real rounds</button></div></div>
+      <p id="hostOnly" class="note">Only the host can switch this.</p>
+    </div>
+    <div id="soloSet">
     <div class="setting"><span>Opponent</span><div class="seg"><button data-set="opp" data-val="fight">Fights back</button><button data-set="opp" data-val="stand">Dummy</button><button data-set="opp" data-val="wander">Wanders</button></div></div>
     <div class="setting"><span>Difficulty</span><div class="seg"><button data-set="diff" data-val="easy">Easy</button><button data-set="diff" data-val="normal">Normal</button><button data-set="diff" data-val="hard">Hard</button></div></div>
+    </div>
     <div class="setting"><span>Sound</span><div class="seg"><button data-set="sound" data-val="on">On</button><button data-set="sound" data-val="off">Off</button></div></div>
     <div class="setting"><span>Graphics</span><div class="seg"><button data-set="quality" data-val="high">Sharp</button><button data-set="quality" data-val="low">Battery saver</button></div></div>
     <details>
@@ -182,7 +205,34 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
         <li><b>Jump at a wall while holding toward it</b>: run up it, then wall jump. Ledges you almost reach get climbed</li>
       </ul>
     </details>
-    <div class="row sticky"><button id="resume" class="primary">Resume</button><button id="reset" class="ghost">Restart</button></div>
+    <div class="row sticky"><button id="resume" class="primary">Resume</button><button id="reset" class="ghost">Restart</button><button id="leave" class="ghost" hidden>Leave match</button></div>
+  </div>
+</div>
+
+<div id="net" class="overlay ui" hidden>
+  <div class="card">
+    <h1>Play <em>online</em></h1>
+    <p>One of you hosts and shares the code; the other joins with it. You start in practice (no damage), and the host switches to real rounds in settings.</p>
+    <div id="netBody">
+      <div class="cols">
+        <div>
+          <h2>Host</h2>
+          <button id="hostBtn" class="primary">Host a match</button>
+          <div id="codeBox" hidden><div id="code" class="code">····</div><p class="note">Waiting for your friend…</p></div>
+        </div>
+        <div>
+          <h2>Join</h2>
+          <div class="joinrow"><input id="codeIn" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD" aria-label="Friend's code"><button id="joinBtn" class="primary">Join</button></div>
+        </div>
+      </div>
+      <p id="netErr" class="err" hidden></p>
+    </div>
+    <div id="netBlocked" hidden>
+      <p class="err">Online play doesn't work inside the Claude page, because it blocks connections to other players.</p>
+      <p>Open the GitHub version to play with a friend. Everything else is the same:</p>
+      <p><a id="ghLink" href="https://theagentredstone-cell.github.io/Stick-fighting-like-animation-or-keyframe/">theagentredstone-cell.github.io/Stick-fighting-like-animation-or-keyframe</a></p>
+    </div>
+    <div class="row sticky"><button id="netBack" class="ghost">Back</button></div>
   </div>
 </div>
 
