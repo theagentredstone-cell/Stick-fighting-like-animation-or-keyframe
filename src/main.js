@@ -117,6 +117,14 @@ const perks = new Perks({
   callout: (t, c, big) => callout(t, c, big),
   colorOf: (f) => colorOf(f),
   hurt: (f, n) => bonusDamage(f, n),
+  now: () => performance.now() / 1000,
+  shoot: (f, x, y, z, vx, vy, vz, ex) => game.shoot(f, x, y, z, vx, vy, vz, ex),
+  // a shadow clone: live (copies attacks) if its owner is simulated here; shown on my friend's screen too
+  clone: (f, o, local) => {
+    const k = clones.spawn(f, { ...o, live: !f.puppetMode });
+    if (!local && online.on && net && f === player) net.send({ t: 'fx', k: 'clone', o: { x: o.x, y: o.y, z: o.z, life: Math.min(8, o.life || 5), side: o.side || 1, follow: !!o.follow } });
+    return k;
+  },
   // Explosive Throw online: I was the one thrown, so my friend's game makes the blast
   boomRemote: (v) => { if (online.on && v === player) net.send({ t: 'fx', k: 'boom', p: [v.pos.x, v.pos.y, v.pos.z] }); },
 });
@@ -468,7 +476,7 @@ const game = {
     // skill-tree perks add flags to the hit (burn, stun, explosive throws...)
     const ex = { ...perks.extras(att, target, m), ...(ex0 || {}) };
     // later hits in a long combo do less damage; levels, tree perks and buffs scale it
-    const dmg = m.dmg * Math.max(0.4, 1 - 0.07 * target.comboHits) * att.dmgOut(target, m) * (ex.mul || 1) + (ex.src ? 0 : att.spendStored());
+    const dmg = m.dmg * Math.max(0.4, 1 - 0.07 * target.comboHits) * att.dmgOut(target, m) * (ex.mul || 1) + (ex.bonus || 0) + (ex.src ? 0 : att.spendStored());
 
     if (online.on) {
       // My hit on my friend: I decide it landed, they decide hit / block / parry on their side.
@@ -550,11 +558,12 @@ const game = {
   // ---------- abilities ----------
   onUlt(f, ab) {
     fxUlt(f, ab);
+    perks.ev(f, 'ult', { foe: f.skill ? f.skill.foe : null });
     if (online.on && f === player) net.send({ t: 'fx', k: 'ult', id: ab.id });
   },
-  shoot(f, x, y, z, vx, vy, vz) {
+  shoot(f, x, y, z, vx, vy, vz, ex) {
     const target = f === player ? foe : player;
-    shots.spawn(f, target, x, y, z, vx, vy, vz, !online.on || f === player);
+    shots.spawn(f, target, x, y, z, vx, vy, vz, !online.on || f === player, ex);
     sfx.play('kunai');
     if (online.on && f === player) net.send({ t: 'fx', k: 'kunai', p: [x, y, z], v: [vx, vy, vz] });
   },
@@ -640,6 +649,7 @@ function slow(t, scale) {
 }
 
 function knockout(f) {
+  if (waves.on && f !== player) perks.ko(f, player);
   if (waves.on) {
     if (waves.ko(f)) { // the run is over
       slow(0.9, 0.2); game.hitstop = 0.15; cam.addTrauma(0.7);
@@ -771,6 +781,9 @@ function onNetMsg(m) {
         }
         if (m.s.on === 'you') spec.on = player; else if (m.s.on === 'me') spec.on = foe;
         hz.spawn(foe, spec, false);
+      } else if (m.k === 'clone' && m.o && typeof m.o === 'object') {
+        const n = (v) => (Number.isFinite(+v) ? Math.max(-60, Math.min(60, +v)) : 0);
+        clones.spawn(foe, { x: n(m.o.x), y: n(m.o.y), z: n(m.o.z), life: Math.min(8, Math.max(0.2, n(m.o.life))), side: m.o.side < 0 ? -1 : 1, follow: !!m.o.follow, uses: 1e9, live: false, tgt: player });
       } else if (m.k === 'boom' && Array.isArray(m.p)) {
         // I threw my friend and they exploded on landing: the blast is mine to run
         const [x, y, z] = m.p.map((v) => +v || 0);
@@ -828,6 +841,7 @@ function foeCtrl(dt) {
 // fighters can't stand inside each other (online, only my own fighter gets pushed)
 function separate(a, b, onlyA) {
   if (a.state === 'down' || b.state === 'down' || a.state === 'chase' || b.state === 'chase') return;
+  if ((a.state === 'dash' && a.perks.has('n_lightning')) || (b.state === 'dash' && b.perks.has('n_lightning'))) return; // Lightning Step dashes through
   if (Math.abs(a.pos.y - b.pos.y) > 1.7) return;
   let dx = a.pos.x - b.pos.x, dz = a.pos.z - b.pos.z;
   const d = Math.hypot(dx, dz);
@@ -1345,6 +1359,7 @@ function stepSim(rdt, inp) {
   if (online.on) {
     // my friend's fighter follows their snapshots; mine is simulated here
     foe.puppet(snaps.sample(), rdt, world);
+    if (foe.perks.size) perks.puppet(foe);
     if (sdt > 0) {
       const n = Math.ceil(sdt / (1 / 60));
       const h = sdt / n;

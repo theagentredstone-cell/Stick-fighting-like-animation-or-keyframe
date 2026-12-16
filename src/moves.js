@@ -150,5 +150,16 @@ Object.assign(MOVES, {
   piledriver: { dmg: 16, kb: [2, -16], launch: true, slam: true, unblockable: true, grab: true, shake: 0.8, r: 1 },
   swingHit: { dmg: 6, kb: [10, 8], launch: true, shake: 0.4, r: 1 },
   swingThrow: { dmg: 14, kb: [20, 9], launch: true, unblockable: true, grab: true, shake: 0.7, r: 1 },
+  // Ninja
+  windCut: { dmg: 4, kb: [2, 0], stun: 0.45, shake: 0.2, r: 1, blade: true },
+  boltStep: { dmg: 7, kb: [2, 3], stun: 0.6, shake: 0.35, r: 1 },
+  cycloneEcho: { dmg: 3, kb: [1.5, 6], stun: 0.3, shake: 0.15, r: 1, hs: 0.03 },
+  cyclonePull: { dmg: 1, kb: [-6, 5], stun: 0.3, shake: 0.1, r: 1, hs: 0.02 },
+  grapKick: { dmg: 8, kb: [5, 14], launch: true, shake: 0.5, r: 1 },
+  grapShock: { dmg: 4, kb: [5, 8], launch: true, shake: 0.35, r: 1 },
+  stormBolt: { dmg: 5, kb: [1, 4], stun: 0.4, shake: 0.35, r: 1, hs: 0.04 },
+  kunaiBoom: { dmg: 6, kb: [5, 9], launch: true, shake: 0.45, r: 1 },
+  cloneStrike: { dmg: 3, kb: [1, 0], stun: 0.45, shake: 0.12, r: 1, hs: 0.03 },
+  cloneFinisher: { dmg: 8, kb: [5, 13], launch: true, shake: 0.5, r: 1 },
 });
 for (const k in MOVES) MOVES[k].name = k;

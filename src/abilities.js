@@ -244,6 +244,7 @@ const kunai = {
         game.shoot(f, ox, oy, oz, rx * 30, (vy / l) * 30, rz * 30);
       }
       game.sfx('swing', 0.8);
+      game.perks?.ev(f, 'kunaiThrow', { foe });
     }
     return s.t > 0.3;
   },
@@ -282,6 +283,7 @@ const step = {
     f.iframes = 0.25;
     if (f.mods.ambush) f.ambushT = 1.5;
     game.blink(f, from);
+    game.perks?.ev(f, 'stepDone', { from, foe });
   },
   update(f, foe, game, s) { return s.t > 0.14; },
   pose() { return { p: NP.crouch, rate: 40 }; },
@@ -609,6 +611,7 @@ const smoke = {
     const d = f.dir;
     f.vel.set(-d.x * 7, f.grounded ? 0 : Math.max(f.vel.y, 2), -d.z * 7);
     game.smoke(f);
+    game.perks?.ev(f, 'smoke');
   },
   update(f, foe, game, s) { f.friction(1 / 60, 8); return s.t > 0.22; },
   pose() { return { p: NP.crouch, rate: 40 }; },
@@ -687,9 +690,17 @@ const grapple = {
     if (s.phase === 'miss') { f.ropeTo = null; return s.t > 0.15; }
     if (s.phase === 'pull') {
       const t = s.target;
-      if (t) t.chest(f.ropeTo);
+      const slam = f.perks && f.perks.has('n_hook');
+      if (t && f.ropeTo) t.chest(f.ropeTo);
       if (!s.hit && s.t > 0.1) { s.hit = true; if (t) f.hitDirect(t, game, 'hookPull'); }
-      if (s.t > 0.32) { f.ropeTo = null; return true; }
+      // Grapple Slam (tree): they arrive and get kicked sky-high
+      if (slam && s.hit && !s.kicked && s.t > 0.3 && t) {
+        s.kicked = true; f.ropeTo = null;
+        f.face(t, 6);
+        f.hitDirect(t, game, 'grapKick');
+        game.callout?.('Grapple slam!', f);
+      }
+      if (s.t > (slam ? 0.55 : 0.32)) { f.ropeTo = null; return true; }
       return false;
     }
     if (s.phase === 'shoot') {
@@ -707,6 +718,7 @@ const grapple = {
       if (a.top) {
         f.pos.set(a.x, a.y, a.z); f.vel.set(0, 0, 0);
         f.grounded = true; f.resetAir();
+        game.perks?.ev(f, 'grappleLand');
       } else {
         f.vel.set(0, 5, 0); // hanging at the wall: run up it or wall jump next
         f.wallT = 0.2;
@@ -716,7 +728,10 @@ const grapple = {
     return false;
   },
   end(f) { f.ropeTo = null; },
-  pose(f, s) { return { p: s.phase === 'zip' ? TP.hookZip : TP.hookThrow, rate: 32 }; },
+  pose(f, s) {
+    if (s.kicked) return { p: SP.kF, rate: 40 };
+    return { p: s.phase === 'zip' ? TP.hookZip : TP.hookThrow, rate: 32 };
+  },
   aiWhen: (f, foe, d) => d > 4 && d < 12,
 };
 
@@ -803,12 +818,12 @@ export class Projectiles {
     this.tmp = new THREE.Vector3();
   }
 
-  spawn(owner, target, x, y, z, vx, vy, vz, live) {
+  spawn(owner, target, x, y, z, vx, vy, vz, live, ex) {
     const p = this.list[this.i];
     this.i = (this.i + 1) % this.list.length;
     p.m.position.set(x, y, z);
     p.v.set(vx, vy, vz);
-    p.life = 1.2; p.owner = owner; p.target = target; p.live = live; p.dodged = false;
+    p.life = 1.2; p.owner = owner; p.target = target; p.live = live; p.dodged = false; p.ex = ex || null;
     p.m.visible = true;
     p.m.lookAt(this.tmp.set(x + vx, y + vy, z + vz));
   }
@@ -830,7 +845,8 @@ export class Projectiles {
         for (const t of list) {
           if (!t || !t.hittable() || t.hurtDist(pos.x, pos.y, pos.z) >= m.r + 0.42 * t.scale) continue;
           if (t.iframes > 0) { if (!p.dodged) { p.dodged = true; game.onDodge?.(t, p.owner); } continue; }
-          game.onHit(p.owner, t, m, pos.x, pos.y, pos.z); stop = true; break;
+          if (game.walls?.(t, pos)) { stop = true; break; } // a Fortress dome stops it
+          game.onHit(p.owner, t, m, pos.x, pos.y, pos.z, p.ex); stop = true; break;
         }
       }
       if (stop) { p.life = 0; p.m.visible = false; }

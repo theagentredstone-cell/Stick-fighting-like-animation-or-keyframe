@@ -30,7 +30,18 @@ export class Perks {
       if (this.has(att, 'b_boom')) ex.boom = 1;
       if (this.has(att, 'b_bowl')) { ex.bowl = 1; ex.kbMul = (ex.kbMul || 1) * 1.6; }
     }
+    // Pressure Points: every fifth hit of a combo stuns, with extra damage
+    if (this.has(att, 'n_pressure') && target && (target.comboHits + 1) % 5 === 0) { ex.stun = 1.2; ex.bonus = 4; ex.pp = 1; }
+    // Death Mark: hits mark them
+    if (this.has(att, 'n_mark')) ex.mark = 8;
     return ex;
+  }
+
+  // is the attacker behind the target? (Assassin)
+  behind(att, target) {
+    const fx = Math.sin(target.yaw), fz = Math.cos(target.yaw);
+    const dx = att.pos.x - target.pos.x, dz = att.pos.z - target.pos.z, l = Math.hypot(dx, dz) || 1;
+    return (fx * dx + fz * dz) / l < -0.2;
   }
 
   // ---------- one of my hits landed ----------
@@ -38,7 +49,44 @@ export class Perks {
     if (!att.perks || !att.perks.size) return;
     const c = this.c;
     if (this.has(att, 'b_burn')) c.fx.puff(x, y, z, 0.45, 2, Math.random() < 0.5 ? COL.fire : COL.fire2, 0.45);
+    if (ex && ex.pp) { c.fx.ring(x, y + 0.4, z, 1.4, COL.bolt); c.callout('Pressure point!', c.colorOf(att)); }
+    if (att.backstab) {
+      att.backstab = false;
+      c.fx.ring(x, y, z, 1.6, COL.red); c.fx.ring(x, y, z, 1.0, COL.ink);
+      if ((att.backstabT || 0) < c.now()) { att.backstabT = c.now() + 1.2; c.callout('Backstab!', '#e0332b'); }
+    }
+    // Exploding Kunai: kunai stick in and blow up a second later
+    if (m.name === 'kunai' && this.has(att, 'n_bomb') && !(ex && (ex.rain || ex.bounce !== undefined))) {
+      c.spawn(att, { k: 'bomb', on: target, life: 1.0, r: 2.3, mv: 'kunaiBoom', ox: (Math.random() - 0.5) * 0.3, oy: (Math.random() - 0.3) * 0.4, oz: (Math.random() - 0.5) * 0.3 });
+    }
+    // Ricochet Kunai: bounce on to the next target (or back into this one from a new angle)
+    if (m.name === 'kunai' && this.has(att, 'n_ricochet')) {
+      const left = ex && ex.bounce !== undefined ? ex.bounce : 2;
+      if (left > 0) c.later(0.06, () => this.ricochet(att, target, x, y, z, left - 1));
+    }
     if (ex && ex.src) return; // hits made by perks don't set off more perks
+    // Sky Step: air hits give your jumps and air dashes back
+    if (this.has(att, 'n_sky') && !att.grounded && !att.puppetMode) {
+      att.airJumps = Math.max(att.airJumps, 2);
+      att.airDashes = Math.max(att.airDashes, att.cls.airDashes + att.mods.airDash);
+    }
+    // Storm God: air hits call down lightning
+    if (this.has(att, 'n_storm') && !att.grounded && !att.puppetMode) {
+      c.spawn(att, { k: 'pillar', look: 'bolt', x: target.pos.x, y: target.pos.y, z: target.pos.z, r: 1.6, life: 0.3, delay: 0.05, mv: 'stormBolt', hy: 3 });
+    }
+    // Cyclone Kick: air hits strike again and drag others into the wind
+    if (this.has(att, 'n_cyclone') && m.air && !att.puppetMode) {
+      c.fx.ring(x, y, z, 1.8, COL.teal);
+      c.later(0.12, () => {
+        if (!target.ko) c.hit(att, target, 'cycloneEcho', target.pos.x, target.pos.y + 1, target.pos.z, { src: 'perk' });
+        c.fx.ring(target.pos.x, target.pos.y + 1, target.pos.z, 2.4, COL.teal);
+        c.fx.puff(target.pos.x, target.pos.y + 0.8, target.pos.z, 1.2, 4, COL.teal, 0.6);
+        for (const o of c.foes(att)) {
+          if (o === target || !o.hittable()) continue;
+          if (Math.hypot(o.pos.x - target.pos.x, o.pos.z - target.pos.z) < 4.5) c.hit(att, o, 'cyclonePull', o.pos.x, o.pos.y + 1, o.pos.z, { src: 'perk' });
+        }
+      });
+    }
     // Piledriver: the air combo's slam turns into a grab and a dive
     if (this.has(att, 'b_pile') && m.slam && m.air && att.state === 'attack' && !att.puppetMode && target.hittable() && !target.ko) {
       att.startSkill(ABILITIES.pile, target, c.game);
@@ -49,6 +97,8 @@ export class Perks {
   attack(f, name, m) {
     if (!f.perks || !f.perks.size) return;
     const c = this.c;
+    // shadow clones copy every basic attack
+    if (c.clones.count(f)) c.clones.copy(f, m, c.foes(f), c.hit, c.later);
     const basicGround = !m.air && name !== f.cls.moves.dash && m.lunge !== undefined && name !== 'counterPunch' && name !== 'riposte';
     // Heat Wave: every third ground attack also throws a flaming fist
     if (basicGround && this.has(f, 'b_heat')) {
@@ -95,6 +145,34 @@ export class Perks {
       }
       c.cam.addTrauma(0.5);
       c.callout('Volcano!', '#ff7a1a');
+    } else if (name === 'stepDone') {
+      // Shadow Clone: a clone stays where you left and slides in to copy your next 3 attacks
+      if (this.has(f, 'n_clone')) {
+        c.clone(f, { x: data.from.x, y: data.from.y, z: data.from.z, yaw: f.yaw, life: 6, uses: 3, power: 0.5, tgt: data.foe });
+        c.fx.puff(data.from.x, data.from.y + 0.8, data.from.z, 1, 3, COL.violet, 0.6);
+      }
+      if (this.has(f, 'n_vanish')) { f.hidden = Math.max(f.hidden, 2); f.ambushT = 2.2; }
+      if (this.has(f, 'n_assassin')) f.assassinT = 1.5;
+    } else if (name === 'smoke' && this.has(f, 'n_vanish')) {
+      f.hidden = Math.max(f.hidden, 2); f.ambushT = 2.2;
+    } else if (name === 'ult' && this.has(f, 'n_dance')) {
+      this.dance(f, data.foe);
+    } else if (name === 'kunaiThrow' && this.has(f, 'n_rain') && data.foe && !data.foe.ko) {
+      // Blade Rain: eight more kunai fall from the sky around the target
+      const t = data.foe;
+      for (let i = 0; i < 8; i++) {
+        c.later(0.15 + i * 0.07, () => {
+          const a = Math.random() * 6.28, r = Math.random() * 1.6;
+          const tx = t.pos.x + Math.cos(a) * r, tz = t.pos.z + Math.sin(a) * r, ty = t.pos.y + 1;
+          const sx = tx + (Math.random() - 0.5) * 1.5, sz = tz + (Math.random() - 0.5) * 1.5, sy = t.pos.y + 9;
+          const vx = tx - sx, vy = ty - sy, vz = tz - sz, l = Math.hypot(vx, vy, vz) || 1;
+          c.shoot(f, sx, sy, sz, (vx / l) * 28, (vy / l) * 28, (vz / l) * 28, { rain: 1 });
+        });
+      }
+      c.callout('Blade rain!', c.colorOf(f));
+    } else if (name === 'grappleLand' && this.has(f, 'n_hook')) {
+      c.spawn(f, { k: 'ring', look: 'wind', x: f.pos.x, y: f.pos.y, z: f.pos.z, r0: 0.3, R: 3.4, life: 0.3, mv: 'grapShock' });
+      c.cam.addTrauma(0.3);
     } else if (name === 'quake') {
       c.spawn(f, { k: 'ring', look: 'rock', x: f.pos.x, y: f.pos.y, z: f.pos.z, r0: 0.4, R: 3.2, life: 0.22, mv: 'quakeStep', hy: 1.2 });
       c.fx.shock(f.pos.x, f.pos.y, f.pos.z, 3, false);
@@ -147,9 +225,109 @@ export class Perks {
     }
   }
 
+  // a dash started (f is simulated here)
+  dash(f) {
+    if (!f.perks || !f.perks.size) return;
+    const c = this.c;
+    if (this.has(f, 'n_wind')) f.dashFrom = { x: f.pos.x, y: f.pos.y, z: f.pos.z };
+    if (this.has(f, 'n_lightning')) f.zapped = new Set();
+    // Blinding Smoke: a cloud where you dashed from
+    if (this.has(f, 'n_blind')) {
+      c.spawn(f, { k: 'zone', look: 'smoke', x: f.pos.x, y: f.pos.y, z: f.pos.z, r: 2.3, life: 1.3, tick: 0.15, ex: { blind: 2 } });
+      c.fx.puff(f.pos.x, f.pos.y + 0.4, f.pos.z, 1.3, 5, COL.smoke, 1.1);
+    }
+  }
+
   // ---------- every step, for fighters simulated here ----------
   update(f, dt) {
+    const c = this.c;
     if (f.bowlT > 0 && f.state === 'launched') this.bowl(f);
+    if (!f.perks.size) return;
+    // Wind Dash: when the dash ends, leave a cutting wind trail along its path
+    if (f.dashFrom && f.state !== 'dash') {
+      const a = f.dashFrom;
+      f.dashFrom = null;
+      if (Math.hypot(f.pos.x - a.x, f.pos.z - a.z) > 1) {
+        c.spawn(f, { k: 'seg', look: 'wind', x: a.x, y: Math.min(a.y, f.pos.y), z: a.z, x2: f.pos.x, z2: f.pos.z, r: 0.75, life: 0.55, mv: 'windCut' });
+      }
+    }
+    // Lightning Step: everyone you dash through gets struck
+    if (f.state === 'dash' && f.zapped && this.has(f, 'n_lightning')) {
+      for (const t of c.foes(f)) {
+        if (f.zapped.has(t) || !t.hittable()) continue;
+        if (Math.hypot(t.pos.x - f.pos.x, t.pos.z - f.pos.z) < 1.25 * Math.max(1, t.scale) && Math.abs(t.pos.y - f.pos.y) < 1.8) {
+          f.zapped.add(t);
+          c.hit(f, t, 'boltStep', t.pos.x, t.pos.y + 1, t.pos.z, { src: 'perk' });
+          c.spawn(f, { k: 'pillar', look: 'bolt', x: t.pos.x, y: t.pos.y, z: t.pos.z, r: 0.01, life: 0.25 });
+        }
+      }
+    }
+    // Shadow Army: two clones always at your side
+    if (this.has(f, 'n_army') && c.clones.count(f, true) < 2 && !f.ko && f.root.visible) {
+      for (const side of [-1, 1]) {
+        if (c.clones.list.some((k) => k.owner === f && k.follow && k.side === side && !k.dead)) continue;
+        c.clone(f, { x: f.pos.x - side * 1.1, y: f.pos.y, z: f.pos.z, yaw: f.yaw, follow: true, side, power: 0.35, uses: 1e9, life: 1e9 }, true);
+      }
+    }
+  }
+
+  // my friend's fighter online: only show what it wears (its own game runs its perks)
+  puppet(f) {
+    if (this.has(f, 'n_army') && this.c.clones.count(f, true) < 2 && f.root.visible) {
+      for (const side of [-1, 1]) {
+        if (this.c.clones.list.some((k) => k.owner === f && k.follow && k.side === side && !k.dead)) continue;
+        this.c.clone(f, { x: f.pos.x - side * 1.1, y: f.pos.y, z: f.pos.z, yaw: f.yaw, follow: true, side, power: 0, uses: 1e9, life: 1e9 }, true);
+      }
+    }
+  }
+
+  ricochet(att, from, x, y, z, left) {
+    const c = this.c;
+    if (att.ko) return;
+    const others = c.foes(att).filter((t) => t !== from && !t.ko && Math.hypot(t.pos.x - x, t.pos.z - z) < 12);
+    let tx, ty, tz, sx = x, sy = y, sz = z;
+    if (others.length) {
+      const t = others.reduce((a, b) => (Math.hypot(a.pos.x - x, a.pos.z - z) < Math.hypot(b.pos.x - x, b.pos.z - z) ? a : b));
+      tx = t.pos.x; ty = t.pos.y + 1.1 * t.scale; tz = t.pos.z;
+    } else if (!from.ko) {
+      // nobody else: swing round and come back into them from another side
+      const a = Math.random() * 6.28;
+      sx = from.pos.x + Math.cos(a) * 3.2; sz = from.pos.z + Math.sin(a) * 3.2; sy = from.pos.y + 1.6;
+      tx = from.pos.x; ty = from.pos.y + 1.1 * from.scale; tz = from.pos.z;
+      c.fx.ring(x, y, z, 0.8, COL.steel);
+    } else return;
+    const vx = tx - sx, vy = ty - sy, vz = tz - sz, l = Math.hypot(vx, vy, vz) || 1;
+    c.shoot(att, sx, sy, sz, (vx / l) * 30, (vy / l) * 30, (vz / l) * 30, { bounce: left, mul: 0.6 });
+  }
+
+  // Shadow Dance: two clones strike alongside your Ultimate
+  dance(f, foe) {
+    const c = this.c;
+    if (!foe || foe.ko) return;
+    for (const side of [-1, 1]) {
+      const a = f.yaw + side * 1.9;
+      const k = c.clone(f, { x: foe.pos.x + Math.sin(a) * 1.6, y: foe.pos.y, z: foe.pos.z + Math.cos(a) * 1.6, yaw: f.yaw, life: 1.9, uses: 0, power: 0.4, tgt: foe, follow: true, side });
+      if (!k || f.puppetMode) continue;
+      for (let i = 0; i < 4; i++) c.later(0.25 + i * 0.22 + (side > 0 ? 0.1 : 0), () => { if (!foe.ko && !k.dead) { k.lunge = 0.15; c.hit(f, foe, 'cloneStrike', foe.pos.x, foe.pos.y + 1, foe.pos.z, { src: 'clone' }); } });
+      c.later(1.35 + (side > 0 ? 0.12 : 0), () => { if (!foe.ko && !k.dead) { k.lunge = 0.2; c.hit(f, foe, 'cloneFinisher', foe.pos.x, foe.pos.y + 1, foe.pos.z, { src: 'clone' }); } });
+    }
+    c.callout('Shadow dance!', c.colorOf(f));
+  }
+
+  // a K.O. happened (waves): Death Mark jumps on
+  ko(victim, killer) {
+    const c = this.c;
+    if (!killer || !this.has(killer, 'n_mark') || victim.markT <= 0) return;
+    let best = null, bd = 14;
+    for (const t of c.foes(killer)) {
+      if (t === victim || t.ko) continue;
+      const d = Math.hypot(t.pos.x - victim.pos.x, t.pos.z - victim.pos.z);
+      if (d < bd) { bd = d; best = t; }
+    }
+    if (!best) return;
+    best.applyStatus({ mark: 8 }, killer);
+    c.fx.ring(best.pos.x, best.pos.y + 2.2, best.pos.z, 1.4, COL.red);
+    c.callout('The mark spreads!', '#e0332b');
   }
 
   // Phoenix: rose from a K.O.

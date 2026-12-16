@@ -76,7 +76,7 @@ export class AI {
     }
 
     // the player vanished in smoke: wander around where they were last seen
-    if (foe.hidden > 0 && me.state !== 'launched') {
+    if ((foe.hidden > 0 || me.blindT > 0) && me.state !== 'launched') {
       if (!this.lost) { this.lost = true; this.seenAt = { x: foe.pos.x, z: foe.pos.z }; this.reaction = null; this.guardUntil = 0; }
       if (me.state === 'move' || me.state === 'guard') {
         const tx = this.seenAt.x + Math.cos(this.t * 1.7) * 3, tz = this.seenAt.z + Math.sin(this.t * 1.3) * 3;

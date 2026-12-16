@@ -24,7 +24,7 @@ export const CAPS = { dmg: 0.25, hp: 0.25, def: 0.2, spd: 0.15, cdr: 0.3, ult: 0
 const LEVEL_DMG = 0.006, LEVEL_HP = 0.006; // per level above 1
 
 // Classes whose new tree is finished. The others show their tree but can't buy yet.
-export const READY = new Set(['brawler']);
+export const READY = new Set(['brawler', 'ninja']);
 
 // Skills every class can put in Skill 1 / Skill 2 from the start: its two defaults plus two more.
 export const EXTRA_ACTIVES = { brawler: ['charge', 'suplex'], ninja: ['smoke', 'grapple'], knight: ['cry', 'lance'] };

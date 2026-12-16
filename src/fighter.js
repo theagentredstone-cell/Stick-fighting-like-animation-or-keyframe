@@ -311,6 +311,12 @@ export class Fighter {
     if (this.mods.execute && target && target.hp < target.maxHp * 0.3) k += 0.25;
     if (this.mods.momentum && target) k += Math.min(0.2, 0.04 * target.comboHits);
     if (target && target.markT > 0) k += 0.3;
+    // Assassin (tree): hits on their back or side, and the first hit after Shadow Step
+    if (target && this.perks.has('n_assassin')) {
+      const fx = Math.sin(target.yaw), fz = Math.cos(target.yaw);
+      const dx = this.pos.x - target.pos.x, dz = this.pos.z - target.pos.z, l = Math.hypot(dx, dz) || 1;
+      if (this.assassinT > 0 || (fx * dx + fz * dz) / l < 0.1) { k += 0.6; this.assassinT = 0; this.backstab = true; }
+    }
     return k * (this.dmgMul || 1);
   }
 
@@ -358,7 +364,7 @@ export class Fighter {
     this.wallLock -= dt; this.st += dt; this.jumpT += dt; this.iframes -= dt; this.guardT += dt;
     this.chaseT -= dt; this.lastHitT += dt; this.climbT -= dt; this.slideT -= dt;
     if (this.state !== 'skill') this.invuln -= dt;
-    this.quakeCd -= dt; this.counterCd -= dt; this.stunT -= dt; this.markT -= dt; this.blindT -= dt; this.boomT -= dt; this.bowlT -= dt;
+    this.assassinT -= dt; this.quakeCd -= dt; this.counterCd -= dt; this.stunT -= dt; this.markT -= dt; this.blindT -= dt; this.boomT -= dt; this.bowlT -= dt;
     if (this.burnT > 0) {
       this.burnT -= dt;
       if (this.burnHurts && !this.ko) this.hp = Math.max(1, this.hp - 3 * dt);
@@ -505,7 +511,7 @@ export class Fighter {
   }
 
   resetAir() {
-    this.airJumps = 1; this.airDashes = this.cls.airDashes + this.mods.airDash; this.airAtks = 0;
+    this.airJumps = this.perks && this.perks.has('n_sky') ? 2 : 1; this.airDashes = this.cls.airDashes + this.mods.airDash; this.airAtks = 0;
     this.lastWallN = null; this.sameWall = 0; this.climbs = this.cls.wallClimbs + this.mods.climbs;
   }
 
@@ -556,6 +562,7 @@ export class Fighter {
     this.iframes = T.dodgeTime + this.mods.dodge; // the start of a dash dodges attacks
     this.setState('dash');
     game.sfx('dash');
+    if (this.perks.size) game.perks?.dash(this);
     return true;
   }
 
@@ -578,7 +585,9 @@ export class Fighter {
   // After a launch: Dash zips you to the enemy, Jump super-jumps up to them.
   tryChase(foe, game) {
     if (!this.canChase(foe)) return false;
-    if (this.buf.dash > 0) {
+    // Endless Chain (tree): pressing Hit after a launch chases them too (and the Hit carries on into the air)
+    const viaHit = this.buf.attack > 0 && this.perks.has('n_endless') && this.state === 'attack' && this.atk && this.atk.m.launch;
+    if (this.buf.dash > 0 || viaHit) {
       this.buf.dash = 0; this.chaseT = 0; this.chaseTarget = foe;
       this.dashCd = 0.25; this.iframes = 0.25; this.flipT = -1;
       if (foe.pos.y - this.pos.y > 0.2) { this.grounded = false; this.pos.y += 0.02; }
@@ -829,6 +838,7 @@ export class Fighter {
         a.hit = true;
         const res = game.onHit(this, t, m, hx, hy, hz, a.ex);
         if (res === 'hit') {
+          if (m.air && !m.slam && this.perks.has('n_endless') && (this.loops = (this.loops || 0) + 1) <= 8) this.airAtks = Math.max(0, this.airAtks - 1);
           if (m.bounce) this.vel.y = m.bounce;
           if (m.launch || m.kb[0] >= 10) this.chaseT = T.chaseWindow;
         } else if (res === 'parry') return;
@@ -1070,6 +1080,7 @@ export class Fighter {
     }
     if (this.flipT >= 0) { this.flipT = -1; this.cur[I.pitch] = wrap(this.cur[I.pitch]); }
     this.resetAir();
+    this.loops = 0;
   }
 
   // ---------- animation ----------
