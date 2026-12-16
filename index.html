@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Stick fighter prototype</title>
-<meta name="claude:search" content="A 3D stick figure fighting game prototype that runs in the browser with touch controls, keyboard or a game controller. Fight a red stick figure that attacks, blocks and dodges back, or host a room code and fight a friend online, with combos, parries, chase moves, wall runs and ledge climbing in a graph-paper arena under a cinematic third-person camera. Similar to arena brawlers and close third-person action games.">
+<meta name="claude:search" content="A 3D stick figure fighting game prototype that runs in the browser with touch controls, keyboard or a game controller. Pick a Brawler, Ninja or Knight class, each with its own weapon, two skills and an ultimate, then fight a red stick figure that fights back or a friend online with a room code. Combos, parries, chase moves, wall runs and a movable button layout in a graph-paper arena under a cinematic third-person camera. Similar to arena brawlers and class-based action games.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -25,7 +25,7 @@ button:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 .chip span{opacity:.6;font-weight:500;margin-left:6px}
 #gear{position:fixed;top:calc(6px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));width:44px;height:44px;border-radius:50%;border:0;background:rgba(21,23,31,.82);color:#f6f2e8;display:grid;place-items:center}
 #gear svg{width:22px;height:22px}
-#combo{position:fixed;right:calc(22px + env(safe-area-inset-right));top:24%;text-align:right;color:#15171f;pointer-events:none;opacity:0;transition:opacity .35s;font-family:'Permanent Marker',cursive;text-shadow:3px 3px 0 #f6f2e8,-2px -2px 0 #f6f2e8,2px -2px 0 #f6f2e8,-2px 2px 0 #f6f2e8}
+#combo{position:fixed;left:calc(22px + env(safe-area-inset-left));top:26%;text-align:left;color:#15171f;pointer-events:none;opacity:0;transition:opacity .35s;font-family:'Permanent Marker',cursive;text-shadow:3px 3px 0 #f6f2e8,-2px -2px 0 #f6f2e8,2px -2px 0 #f6f2e8,-2px 2px 0 #f6f2e8}
 #combo.show{opacity:1}
 #combo b{display:block;font-size:58px;line-height:1;font-weight:400;color:var(--red)}
 #combo span{font-size:22px}
@@ -86,6 +86,46 @@ body.touch #touch{display:block}
 #bDash{width:70px;height:70px;right:calc(34px + env(safe-area-inset-right));bottom:calc(136px + env(safe-area-inset-bottom))}
 #bGuard{width:64px;height:64px;right:calc(130px + env(safe-area-inset-right));bottom:calc(112px + env(safe-area-inset-bottom));font-size:14px}
 
+/* skills: radial cooldown on touch buttons, a bar for keyboard and controller */
+.tb.sk{font-size:12px;line-height:1.05;overflow:hidden}
+.tb.sk .lbl{position:relative;z-index:1;max-width:90%;text-align:center}
+.tb.sk .cd{position:absolute;inset:0;border-radius:50%;background:conic-gradient(rgba(21,23,31,.55) calc(var(--k,0)*360deg),transparent 0);pointer-events:none}
+#bUlt{background:#f6f2e8}
+#bUlt .cd{background:conic-gradient(transparent calc((1 - var(--k,1))*360deg),rgba(21,23,31,.45) 0)}
+#bUlt.ready{background:#f2b705;border-color:#15171f;animation:cue .45s ease-in-out infinite alternate}
+#bUlt.ready .cd{display:none}
+#skillbar{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;gap:8px;pointer-events:none}
+body.touch #skillbar{display:none}
+#skillbar .sk{position:relative;overflow:hidden;min-width:96px;padding:6px 12px;border:2px solid #15171f;border-radius:10px;background:rgba(246,242,232,.88);color:#15171f;font:800 13px Nunito,sans-serif;display:flex;gap:6px;align-items:center}
+#skillbar .sk kbd{border-color:#15171f}
+#skillbar .sk .lbl{position:relative;z-index:1}
+#skillbar .sk .cd{position:absolute;left:0;top:0;bottom:0;width:calc(var(--k,0)*100%);background:rgba(21,23,31,.3)}
+#skillbar .sk.ult.ready{background:#f2b705}
+/* layout editor */
+body.editing #touch{display:block}
+body.editing #stick{pointer-events:auto;opacity:1}
+body.editing .tb,body.editing #stick{outline:2px dashed #f2b705;outline-offset:3px;cursor:grab}
+body.editing .lsel{outline:3px solid #f2b705!important}
+#editBar{position:fixed;left:50%;top:calc(10px + env(safe-area-inset-top));transform:translateX(-50%);width:min(460px,calc(100% - 24px));background:var(--paper);color:var(--ink);border:2px solid var(--line);border-radius:14px;box-shadow:4px 4px 0 var(--line);padding:10px 14px;display:grid;gap:8px;touch-action:auto}
+#editBar p{margin:0;font-size:14px;color:var(--soft)}
+#editBar label{display:flex;align-items:center;gap:10px;font-weight:800}
+#editBar input[type=range]{flex:1;min-height:32px;accent-color:#2f5bd8}
+#editBar .row{margin:0}
+#editBar button{min-height:44px}
+/* class picker */
+.classes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:10px;margin:6px 0 4px}
+.clsCard{text-align:left;border:2px solid var(--line);border-radius:12px;background:transparent;padding:10px 12px;display:grid;gap:4px;align-content:start;min-height:44px}
+.clsCard strong{font:400 22px/1.1 'Permanent Marker',cursive}
+.clsCard .blurb{font-size:14px;line-height:1.35;color:var(--soft)}
+.clsCard[aria-pressed=true]{background:var(--ink);color:var(--paper);box-shadow:0 4px 0 var(--blue)}
+.clsCard[aria-pressed=true] .blurb{color:color-mix(in srgb,var(--paper) 78%,transparent)}
+.stats{display:grid;gap:3px;margin-top:4px}
+.stat{display:grid;grid-template-columns:52px 1fr;align-items:center;gap:6px}
+.stat small{font-size:12px;font-weight:700}
+.stat i{display:block;height:7px;border-radius:4px;background:color-mix(in srgb,currentColor 18%,transparent);overflow:hidden}
+.stat i b{display:block;height:100%;background:var(--blue)}
+.clsCard[aria-pressed=true] .stat i b{background:#f2b705}
+
 /* start screen + menu (follow the viewer's light/dark theme) */
 .overlay{position:fixed;inset:0;display:grid;place-items:center;padding:calc(12px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));background:rgba(21,23,31,.42);touch-action:auto;-webkit-user-select:text;user-select:text}
 .card{background:var(--paper);color:var(--ink);border:2px solid var(--line);border-radius:16px;box-shadow:6px 6px 0 var(--line);width:min(620px,100%);max-height:100%;overflow:auto;padding:22px 24px;-webkit-overflow-scrolling:touch}
@@ -113,13 +153,13 @@ kbd{font:800 12px Nunito,sans-serif;border:1.5px solid currentColor;border-radiu
 #err{color:var(--red);font-weight:700}
 details{margin-top:14px}
 summary{font-weight:800;cursor:pointer;min-height:32px}
-@media (prefers-reduced-motion:reduce){#combo.pop b,#callout.pop,.tb.cue{animation:none}#callout.pop{opacity:1}}
+@media (prefers-reduced-motion:reduce){#combo.pop b,#callout.pop,.tb.cue,#bUlt.ready{animation:none}#callout.pop{opacity:1}}
 </style>
 </head>
 <body>
 <canvas id="game"></canvas>
 
-<div class="chip">Prototype 3 · training<span id="fps"></span></div>
+<div class="chip">Prototype 4 · training<span id="fps"></span></div>
 <div id="bars">
   <div class="bar p"><div class="lbl"><span>You</span><small id="winsP"></small></div><i><em id="hpPt"></em><b id="hpP"></b></i></div>
   <div class="bar f"><div class="lbl"><span id="nameF">Red</span><small id="winsF"></small></div><i><em id="hpFt"></em><b id="hpF"></b></i></div>
@@ -137,20 +177,37 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
   <button class="tb" data-btn="dash" id="bDash" tabindex="-1">Dash</button>
   <button class="tb" data-btn="guard" id="bGuard" tabindex="-1">Guard</button>
   <button class="tb" data-btn="attack" id="bAtk" tabindex="-1">Hit</button>
+  <button class="tb sk" data-btn="s1" id="bS1" tabindex="-1"><span class="lbl">Skill 1</span><i class="cd"></i></button>
+  <button class="tb sk" data-btn="s2" id="bS2" tabindex="-1"><span class="lbl">Skill 2</span><i class="cd"></i></button>
+  <button class="tb sk" data-btn="ult" id="bUlt" tabindex="-1"><span class="lbl">Ult</span><i class="cd"></i></button>
+</div>
+<div id="skillbar" aria-hidden="true">
+  <div class="sk"><kbd>U</kbd><span class="lbl">Skill 1</span><i class="cd"></i></div>
+  <div class="sk"><kbd>I</kbd><span class="lbl">Skill 2</span><i class="cd"></i></div>
+  <div class="sk ult"><kbd>O</kbd><span class="lbl">Ult</span><i class="cd"></i></div>
+</div>
+<div id="editBar" class="ui" hidden>
+  <p>Drag any button or the joystick. Pick one, then change its size.</p>
+  <label><span id="editName">Hit</span><input id="editSize" type="range" min="60" max="160" step="5" value="100" aria-label="Button size"></label>
+  <div class="row"><button id="editDone" class="primary">Done</button><button id="editReset" class="ghost">Reset layout</button></div>
 </div>
 
 <div id="start" class="overlay ui">
   <div class="card">
     <h1>Stick <em>fighter</em></h1>
-    <p>Prototype 3: fight Red, or play a friend online with a room code. Guard, parry and dodge, then chase them through the air. Turn your phone sideways for the best view. Opponent and difficulty are in settings.</p>
+    <p>Prototype 4: pick a class. Each has its own weapon, two skills on a cooldown and an Ultimate that charges as you fight. Fight Red or a friend online. Turn your phone sideways for the best view.</p>
     <p id="startMsg" class="err" hidden></p>
+    <h2>Pick your class</h2>
+    <div id="classes" class="classes"></div>
     <div class="cols">
       <div>
         <h2>Touch</h2>
         <ul>
           <li>Left thumb anywhere: move</li>
           <li><b>Hit</b>, <b>Jump</b>, <b>Dash</b>, <b>Guard</b> (hold) buttons</li>
+          <li>Two skill buttons and an Ultimate, labeled for your class</li>
           <li>Drag on the right side: nudge the camera</li>
+          <li>Move or resize any button: Settings, Edit button layout</li>
         </ul>
       </div>
       <div>
@@ -158,20 +215,23 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
         <ul>
           <li><kbd>WASD</kbd> move · <kbd>Space</kbd> jump</li>
           <li><kbd>J</kbd> or click: hit · <kbd>K</kbd>/<kbd>Shift</kbd> dash · <kbd>L</kbd> guard</li>
+          <li><kbd>U</kbd> <kbd>I</kbd> skills · <kbd>O</kbd> Ultimate (or <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd>)</li>
           <li><kbd>Q</kbd><kbd>E</kbd> or right-drag: camera</li>
-          <li>Controller: <kbd>A</kbd> jump, <kbd>X</kbd> hit, <kbd>B</kbd> dash, <kbd>LB</kbd> guard</li>
+          <li>Controller: <kbd>A</kbd> jump, <kbd>X</kbd> hit, <kbd>B</kbd> dash, <kbd>LB</kbd> guard, <kbd>Y</kbd> <kbd>RB</kbd> skills, <kbd>RT</kbd> Ultimate</li>
         </ul>
       </div>
     </div>
     <h2>Try these</h2>
     <ul class="moves">
-      <li><b>Hit, Hit, Hit</b>: jab, cross, spinning kick that launches</li>
+      <li><b>Hit, Hit, Hit</b>: your class's 3-hit combo, ending in a launcher</li>
       <li><b>After a launch, Dash or Jump</b>: fly after them (the buttons glow)</li>
-      <li><b>In the air, Hit ×3</b>: two kicks, then a slam</li>
-      <li><b>Guard just as a hit lands</b>: parry. They're wide open</li>
-      <li><b>Dash through an attack</b>: dodge in slow motion</li>
+      <li><b>In the air, Hit ×3</b>: two air hits, then a slam</li>
+      <li><b>Brawler</b>: Ground Pound, Grab (beats guard), Ultimate Rage Rush</li>
+      <li><b>Ninja</b>: Kunai, Shadow Step (teleport behind them), Ultimate Thousand Cuts</li>
+      <li><b>Knight</b>: Shield Bash (breaks guard), Whirlwind (shrugs off light hits), Ultimate Judgment</li>
+      <li><b>Guard just as a hit lands</b>: parry. <b>Dash through an attack</b>: dodge</li>
       <li><b>Getting juggled? Press Jump</b> to recover in the air</li>
-      <li><b>Jump at a wall while holding toward it</b>: run up it, then wall jump. Ledges you almost reach get climbed</li>
+      <li><b>Jump at a wall while holding toward it</b>: run up it, then wall jump</li>
     </ul>
     <p id="err" hidden></p>
     <div class="row sticky"><button id="go" class="primary" disabled>Loading…</button><button id="online" class="ghost">Play online</button></div>
@@ -181,6 +241,8 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
 <div id="menu" class="overlay ui" hidden>
   <div class="card">
     <h1>Settings</h1>
+    <div class="setting"><span>Your class</span><div class="seg"><button data-set="cls" data-val="brawler">Brawler</button><button data-set="cls" data-val="ninja">Ninja</button><button data-set="cls" data-val="knight">Knight</button></div></div>
+    <div class="setting"><span>Touch buttons</span><button id="editLayout" class="ghost">Edit button layout</button></div>
     <div class="setting"><span>Camera motion</span><div class="seg"><button data-set="cam" data-val="calm">Calm</button><button data-set="cam" data-val="normal">Normal</button><button data-set="cam" data-val="wild">Wild</button></div></div>
     <div class="setting"><span>Screen shake</span><div class="seg"><button data-set="shake" data-val="on">On</button><button data-set="shake" data-val="off">Off</button></div></div>
     <div id="onlineSet" hidden>
@@ -190,19 +252,22 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
     <div id="soloSet">
     <div class="setting"><span>Opponent</span><div class="seg"><button data-set="opp" data-val="fight">Fights back</button><button data-set="opp" data-val="stand">Dummy</button><button data-set="opp" data-val="wander">Wanders</button></div></div>
     <div class="setting"><span>Difficulty</span><div class="seg"><button data-set="diff" data-val="easy">Easy</button><button data-set="diff" data-val="normal">Normal</button><button data-set="diff" data-val="hard">Hard</button></div></div>
+    <div class="setting"><span>Red's class</span><div class="seg"><button data-set="foeCls" data-val="random">Random</button><button data-set="foeCls" data-val="brawler">Brawler</button><button data-set="foeCls" data-val="ninja">Ninja</button><button data-set="foeCls" data-val="knight">Knight</button></div></div>
     </div>
     <div class="setting"><span>Sound</span><div class="seg"><button data-set="sound" data-val="on">On</button><button data-set="sound" data-val="off">Off</button></div></div>
     <div class="setting"><span>Graphics</span><div class="seg"><button data-set="quality" data-val="high">Sharp</button><button data-set="quality" data-val="low">Battery saver</button></div></div>
     <details>
       <summary>Moves</summary>
       <ul class="moves">
-        <li><b>Hit, Hit, Hit</b>: jab, cross, spinning kick that launches</li>
+        <li><b>Hit, Hit, Hit</b>: your class's 3-hit combo, ending in a launcher</li>
         <li><b>After a launch, Dash or Jump</b>: fly after them (the buttons glow)</li>
-        <li><b>In the air, Hit ×3</b>: two kicks, then a slam</li>
-        <li><b>Guard just as a hit lands</b>: parry. They're wide open</li>
-        <li><b>Dash through an attack</b>: dodge in slow motion</li>
+        <li><b>In the air, Hit ×3</b>: two air hits, then a slam</li>
+        <li><b>Brawler</b>: Ground Pound, Grab (beats guard), Ultimate Rage Rush</li>
+        <li><b>Ninja</b>: Kunai, Shadow Step (teleport behind them), Ultimate Thousand Cuts</li>
+        <li><b>Knight</b>: Shield Bash (breaks guard), Whirlwind (shrugs off light hits), Ultimate Judgment</li>
+        <li><b>Guard just as a hit lands</b>: parry. <b>Dash through an attack</b>: dodge</li>
         <li><b>Getting juggled? Press Jump</b> to recover in the air</li>
-        <li><b>Jump at a wall while holding toward it</b>: run up it, then wall jump. Ledges you almost reach get climbed</li>
+        <li><b>Jump at a wall while holding toward it</b>: run up it, then wall jump</li>
       </ul>
     </details>
     <div class="row sticky"><button id="resume" class="primary">Resume</button><button id="reset" class="ghost">Restart</button><button id="leave" class="ghost" hidden>Leave match</button></div>

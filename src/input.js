@@ -3,14 +3,19 @@
 
 const KEYMAP = {
   Space: 'jump', KeyJ: 'attack', KeyK: 'dash', ShiftLeft: 'dash', ShiftRight: 'dash',
+  KeyU: 's1', KeyI: 's2', KeyO: 'ult', Digit1: 's1', Digit2: 's2', Digit3: 'ult',
 };
+const NAMES = ['jump', 'attack', 'dash', 'guard', 's1', 's2', 'ult'];
+const zeros = (v) => Object.fromEntries(NAMES.map((n) => [n, v]));
 const STICK_R = 56; // px the thumb can travel from the stick center
 
 export class Input {
   constructor(stickEl, knobEl) {
     this.keys = new Set();
-    this.held = { jump: 0, attack: 0, dash: 0, guard: 0 };
-    this.pressed = { jump: false, attack: false, dash: false, guard: false };
+    this.held = zeros(0);
+    this.pressed = zeros(false);
+    this.stickZone = (x) => x < innerWidth * 0.45; // where a thumb starts the joystick
+    this.onStickRest = null; // puts the joystick back where it rests
     this.stick = { id: null, x: 0, y: 0, ox: 0, oy: 0 };
     this.touchBtns = new Map();
     this.camPtr = null; this.camDX = 0; this.camDY = 0;
@@ -67,7 +72,7 @@ export class Input {
       b.classList.add('on');
       return;
     }
-    if (e.clientX < innerWidth * 0.45 && this.stick.id === null) {
+    if (this.stick.id === null && this.stickZone(e.clientX, e.clientY)) {
       const s = this.stick;
       s.id = e.pointerId; s.ox = e.clientX; s.oy = e.clientY; s.x = s.y = 0;
       this.stickEl.style.left = `${e.clientX}px`;
@@ -128,6 +133,7 @@ export class Input {
     this.stickEl.classList.remove('live');
     this.stickEl.style.left = this.stickEl.style.top = '';
     this.knobEl.style.transform = 'translate(-50%,-50%)';
+    this.onStickRest?.();
   }
 
   releaseAll() {
@@ -135,7 +141,7 @@ export class Input {
     this.camPtr = null; this.mouseCam = null;
     for (const b of this.touchBtns.values()) b.classList.remove('on');
     this.touchBtns.clear();
-    this.held = { jump: 0, attack: 0, dash: 0, guard: 0 };
+    this.held = zeros(0);
   }
 
   // Call once per frame. Returns this frame's actions and clears one-shot presses.
@@ -159,7 +165,7 @@ export class Input {
       }
     }
 
-    // gamepad (standard layout: A jump, X/Y/RT hit, B/RB dash, LB/LT guard, right stick camera)
+    // gamepad (standard layout): A jump, X hit, B dash, LB/LT guard, Y skill 1, RB skill 2, RT ultimate
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     for (const p of pads) {
       if (!p || !p.connected) continue;
@@ -173,8 +179,11 @@ export class Input {
       if (lx || ly) { mx = lx; my = -ly; }
       this.camDX += rx * 2.6 * dt; this.camDY += ry * 1.3 * dt;
       if (edge(0)) this.press('jump');
-      if (edge(2) || edge(3) || edge(7)) this.press('attack');
-      if (edge(1) || edge(5)) this.press('dash');
+      if (edge(2)) this.press('attack');
+      if (edge(1)) this.press('dash');
+      if (edge(3)) this.press('s1');
+      if (edge(5)) this.press('s2');
+      if (edge(7)) this.press('ult');
       if (btn(0)) jumpHeld = true;
       if (btn(4) || btn(6)) guard = true;
       this.padPrev = p.buttons.map((b) => b.pressed);
@@ -184,9 +193,10 @@ export class Input {
     const out = {
       mx, my, jumpHeld, guard,
       jump: this.pressed.jump, attack: this.pressed.attack, dash: this.pressed.dash,
+      s1: this.pressed.s1, s2: this.pressed.s2, ult: this.pressed.ult,
       camDX: this.camDX, camDY: this.camDY,
     };
-    this.pressed.jump = this.pressed.attack = this.pressed.dash = this.pressed.guard = false;
+    for (const n of NAMES) this.pressed[n] = false;
     this.camDX = this.camDY = 0;
     if (!this.enabled) { out.mx = out.my = 0; out.jumpHeld = out.guard = false; out.camDX = out.camDY = 0; }
     return out;

@@ -3,9 +3,9 @@
 // slower moves can be blocked, parried or dodged depending on difficulty.
 
 export const DIFFICULTY = {
-  easy: { think: 0.42, react: 0.34, guardIdle: 0.1, block: 0.2, parry: 0, dodge: 0.05, combo: 0.45, chase: 0, tech: 0.15, aggro: 0.45, rest: [0.8, 1.6] },
-  normal: { think: 0.26, react: 0.22, guardIdle: 0.22, block: 0.42, parry: 0.1, dodge: 0.15, combo: 0.75, chase: 0.4, tech: 0.4, aggro: 0.7, rest: [0.4, 1.0] },
-  hard: { think: 0.15, react: 0.15, guardIdle: 0.3, block: 0.5, parry: 0.3, dodge: 0.3, combo: 0.95, chase: 0.85, tech: 0.75, aggro: 0.9, rest: [0.15, 0.55] },
+  easy: { skill: 0.12, think: 0.42, react: 0.34, guardIdle: 0.1, block: 0.2, parry: 0, dodge: 0.05, combo: 0.45, chase: 0, tech: 0.15, aggro: 0.45, rest: [0.8, 1.6] },
+  normal: { skill: 0.3, think: 0.26, react: 0.22, guardIdle: 0.22, block: 0.42, parry: 0.1, dodge: 0.15, combo: 0.75, chase: 0.4, tech: 0.4, aggro: 0.7, rest: [0.4, 1.0] },
+  hard: { skill: 0.55, think: 0.15, react: 0.15, guardIdle: 0.3, block: 0.5, parry: 0.3, dodge: 0.3, combo: 0.95, chase: 0.85, tech: 0.75, aggro: 0.9, rest: [0.15, 0.55] },
 };
 
 export class AI {
@@ -25,7 +25,7 @@ export class AI {
 
   update(dt) {
     const me = this.me, foe = this.foe, D = this.D;
-    const out = { mx: 0, mz: 0, jumpHeld: true, guard: false, jump: false, attack: false, dash: false };
+    const out = { mx: 0, mz: 0, jumpHeld: true, guard: false, jump: false, attack: false, dash: false, s1: false, s2: false, ult: false };
     this.t += dt; this.planT -= dt; this.restT -= dt;
     if (me.ko || foe.ko) return out;
 
@@ -51,7 +51,7 @@ export class AI {
     this.techRolled = false; this.techGo = false;
 
     // react to the player's attacks after a delay
-    const fa = foe.state === 'attack' ? foe.atk : null;
+    const fa = foe.state === 'attack' ? foe.atk : foe.state === 'skill' ? foe.skill : null;
     if (fa && fa !== this.seen && d < 3.6) {
       this.seen = fa;
       const r = Math.random();
@@ -88,6 +88,7 @@ export class AI {
       return out;
     }
     if (me.state === 'chase') { if (Math.hypot(d, dy) < 2.6) out.attack = true; return out; }
+    if (me.state === 'skill') { toward(1); return out; } // steers a Whirlwind; other skills ignore it
     if (!me.grounded && this.chasing && foe.state === 'launched' && Math.hypot(d, dy) < 3) {
       toward(0.6);
       out.attack = Math.random() < D.combo;
@@ -99,6 +100,19 @@ export class AI {
     // pick a plan every so often
     if (this.planT <= 0) {
       this.planT = D.think * (0.8 + Math.random() * 0.8);
+      // class abilities: Ultimate first, when it makes sense
+      if (this.restT <= 0 && foe.state !== 'down' && foe.state !== 'getup') {
+        for (let i = 2; i >= 0; i--) {
+          const ab = me.abil && me.abil[i];
+          if (!ab) continue;
+          const ready = i === 2 ? me.ult >= 100 : me.cd[i] <= 0;
+          if (ready && ab.aiWhen(me, foe, d, dy) && Math.random() < D.skill * (i === 2 ? 1.6 : 1)) {
+            out[['s1', 's2', 'ult'][i]] = true;
+            toward(0.3);
+            return out;
+          }
+        }
+      }
       const r = Math.random();
       if (foe.state === 'down' || foe.state === 'getup') this.plan = r < 0.5 ? 'approach' : 'strafe';
       else if (this.restT > 0) this.plan = r < 0.55 ? 'strafe' : r < 0.85 ? 'backoff' : 'guard';

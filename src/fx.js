@@ -28,7 +28,31 @@ export class FX {
       return { m, life: 0, dur: 0.2, s: 1 };
     });
     this.ri = 0;
+    // flat shockwave rings on the ground
+    const shockGeo = new THREE.RingGeometry(0.86, 1, 48);
+    shockGeo.rotateX(-Math.PI / 2);
+    this.shocks = Array.from({ length: 4 }, () => {
+      const m = new THREE.Mesh(shockGeo, new THREE.MeshBasicMaterial({ color: 0x15171f, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+      m.visible = false; m.renderOrder = 2; scene.add(m);
+      return { m, life: 0, dur: 0.4, r: 2 };
+    });
+    this.si = 0;
     this.ghostSets = new Map();
+  }
+
+  // a ground shockwave that grows out to radius r
+  shock(x, y, z, r, big = false) {
+    const s = this.shocks[this.si];
+    this.si = (this.si + 1) % this.shocks.length;
+    s.m.position.set(x, y + 0.04, z);
+    s.life = s.dur = big ? 0.55 : 0.38;
+    s.r = r;
+    s.m.visible = true;
+    for (let i = 0; i < (big ? 18 : 10); i++) {
+      const a = (i / (big ? 18 : 10)) * Math.PI * 2;
+      this.decal(x + Math.cos(a) * r * 0.55, y, z + Math.sin(a) * r * 0.55, 0, 1, 0, 0.12 + Math.random() * 0.15, 0x15171f);
+    }
+    this.splash(x, y + 0.2, z, 0, 0, 0x15171f, big ? 16 : 8, big ? 1.3 : 0.9);
   }
 
   ink(c) { return this.mats[c] || (this.mats[c] = new THREE.MeshBasicMaterial({ color: c })); }
@@ -133,6 +157,14 @@ export class FX {
         }
       }
     }
+    for (const s of this.shocks) {
+      if (s.life <= 0) continue;
+      s.life -= realDt;
+      const k = 1 - Math.max(0, s.life) / s.dur;
+      s.m.scale.setScalar(0.2 + s.r * Math.sqrt(k));
+      s.m.material.opacity = (1 - k) * 0.85;
+      if (s.life <= 0) s.m.visible = false;
+    }
     for (const r of this.rings) {
       if (r.life <= 0) continue;
       r.life -= realDt;
@@ -223,6 +255,57 @@ export class Sfx {
       case 'chase': this.hiss(400, 5200, 0.24, 0.16, 1.2); this.tone(220, 660, 0.2, 0.06, 'triangle'); break;
       case 'climb': this.tone(300 * r, 430, 0.06, 0.05, 'triangle'); break;
       case 'ko': this.tone(140, 30, 0.9, 0.7); this.hiss(800, 100, 0.6, 0.4, 0.7, 'lowpass'); break;
+      case 'ult': this.tone(220, 880, 0.35, 0.12, 'sawtooth'); this.tone(440, 1320, 0.45, 0.08, 'triangle', 0.08); this.hiss(300, 6000, 0.5, 0.12, 0.8); break;
+      case 'shock': this.tone(90 * r, 28, 0.45, 0.6); this.hiss(1200, 120, 0.4, 0.35, 0.7, 'lowpass'); break;
+      case 'blink': this.hiss(6000, 800, 0.18, 0.12, 2); this.tone(900, 300, 0.15, 0.05, 'triangle'); break;
+      case 'grab': this.tone(200 * r, 140, 0.1, 0.25, 'square'); break;
+      case 'kunai': this.hiss(2500 * r, 6000, 0.1, 0.08, 3); break;
     }
+  }
+}
+
+// A short brush-stroke ribbon that follows a blade (base to tip) and fades fast.
+export class Trail {
+  constructor(scene, color = 0x15171f, n = 14) {
+    this.n = n; this.pts = []; this.life = 0.18;
+    this.p = new Float32Array(n * 6);
+    this.c = new Float32Array(n * 8);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(this.p, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(this.c, 4));
+    const idx = [];
+    for (let i = 0; i < n - 1; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    g.setIndex(idx);
+    g.setDrawRange(0, 0);
+    this.geo = g;
+    this.mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false }));
+    this.mesh.frustumCulled = false; this.mesh.renderOrder = 4;
+    scene.add(this.mesh);
+    this.col = new THREE.Color(color);
+  }
+
+  push(base, tip) {
+    const last = this.pts[0];
+    if (last && last.t.distanceToSquared(tip) < 0.0004) return;
+    const pt = this.pts.length >= this.n ? this.pts.pop() : { b: new THREE.Vector3(), t: new THREE.Vector3(), age: 0 };
+    pt.b.copy(base); pt.t.copy(tip); pt.age = 0;
+    this.pts.unshift(pt);
+  }
+
+  cut() { this.cutting = true; }
+
+  update(dt) {
+    const pts = this.pts;
+    for (const q of pts) q.age += dt;
+    while (pts.length && pts[pts.length - 1].age > this.life) pts.pop();
+    const n = pts.length;
+    for (let i = 0; i < n; i++) {
+      const q = pts[i], a = Math.max(0, 1 - q.age / this.life) * (1 - i / this.n) * 0.95;
+      this.p.set([q.b.x, q.b.y, q.b.z, q.t.x, q.t.y, q.t.z], i * 6);
+      this.c.set([this.col.r, this.col.g, this.col.b, a * 0.45, this.col.r, this.col.g, this.col.b, a], i * 8);
+    }
+    this.geo.attributes.position.needsUpdate = true;
+    this.geo.attributes.color.needsUpdate = true;
+    this.geo.setDrawRange(0, n >= 2 ? (n - 1) * 6 : 0);
   }
 }

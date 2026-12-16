@@ -1,0 +1,445 @@
+// Class abilities. Each one is a small state machine the fighter runs while in its 'skill' state.
+//   start(f, foe, game, s)        set up; s is this use's scratch state (s.t = time in skill)
+//   update(f, foe, game, s, dt)   return true when finished
+//   pose(f, s)                    { p: pose array, rate, pitch?, spin? }
+//   land(f, game, s)              optional: called when the fighter touches down mid-skill
+//   end(f, s)                     optional: cleanup if interrupted or finished
+//   aiWhen(f, foe, d, dy)         should the AI use it right now?
+// s.grav: gravity multiplier (0 = float). s.trail: blade trail on. s.ghost: afterimages on.
+import * as THREE from 'three';
+import { pose, P, I, clamp, TAU } from './pose.js';
+import { MOVES } from './moves.js';
+
+const flat = (dx, dz) => Math.hypot(dx, dz) || 0.0001;
+const rel = (f, foe) => {
+  const dx = foe.pos.x - f.pos.x, dz = foe.pos.z - f.pos.z;
+  return { dx, dz, d: flat(dx, dz), dy: foe.pos.y - f.pos.y };
+};
+const LEGS = { lLx: -0.45, lLz: 0.14, kL: 0.6, lRx: 0.35, lRz: 0.16, kR: 0.55 };
+const CROUCH = { bodyY: 0.6, lLx: -1.0, lLz: 0.2, kL: 1.7, lRx: -0.5, lRz: 0.2, kR: 1.5 };
+
+// ---------------- Brawler ----------------
+const PP = {
+  hop: pose({ bodyY: 1.0, pitch: -0.15, aLx: -2.9, aLz: 0.3, eL: -0.5, aRx: -2.9, aRz: 0.3, eR: -0.5, lLx: -1.5, kL: 2.0, lRx: -1.2, kR: 1.9 }),
+  dive: pose({ bodyY: 0.95, pitch: 0.5, aLx: -2.2, aLz: 0.2, eL: -0.2, aRx: -2.2, aRz: 0.2, eR: -0.2, lLx: -0.6, kL: 1.0, lRx: -0.3, kR: 1.2 }),
+  slam: pose({ ...CROUCH, pitch: 0.85, headX: -0.5, aLx: -0.7, aLz: 0.2, eL: -0.1, aRx: -0.7, aRz: 0.2, eR: -0.1 }),
+  reach: pose({ bodyY: 0.86, pitch: 0.35, aLx: -1.5, aLz: -0.15, eL: -0.25, aRx: -1.5, aRz: -0.15, eR: -0.25, ...LEGS }),
+  lift: pose({ bodyY: 0.92, pitch: -0.25, headX: -0.4, aLx: -2.95, aLz: 0.2, eL: -0.4, aRx: -2.95, aRz: 0.2, eR: -0.4, ...LEGS }),
+  toss: pose({ bodyY: 0.84, pitch: 0.45, aLx: -1.1, aLz: 0.3, eL: -0.1, aRx: -1.1, aRz: 0.3, eR: -0.1, lLx: -0.7, kL: 0.7, lRx: 0.5, kR: 0.3 }),
+  punchL: pose({ bodyY: 0.86, pitch: 0.2, twist: -0.6, aLx: -1.6, aLz: 0.55, eL: -0.05, aRx: -0.9, aRz: 0.4, eR: -2.1, ...LEGS }),
+  punchR: pose({ bodyY: 0.86, pitch: 0.2, twist: 0.7, aLx: -0.9, aLz: 0.4, eL: -2.1, aRx: -1.6, aRz: 0.6, eR: -0.05, ...LEGS }),
+  upWind: pose({ ...CROUCH, bodyY: 0.68, pitch: 0.3, twist: 0.5, aLx: -0.9, aLz: 0.4, eL: -2.0, aRx: 0.4, aRz: 0.3, eR: -1.6 }),
+  upper: pose({ bodyY: 1.05, pitch: -0.3, twist: -0.4, headX: -0.4, aLx: -0.6, aLz: 0.6, eL: -1.4, aRx: -3.0, aRz: 0.1, eR: -0.2,
+    lLx: -0.3, kL: 0.2, lRx: 0.4, kR: 0.4 }),
+  sprint: pose({ bodyY: 0.85, pitch: 0.55, headX: -0.45, aLx: -1.0, aLz: 0.3, eL: -1.9, aRx: -0.8, aRz: 0.3, eR: -2.0, lLx: -1.0, kL: 1.1, lRx: 0.9, kR: 0.5 }),
+};
+
+const pound = {
+  id: 'pound', name: 'Ground Pound', label: 'Pound', cd: 4,
+  start(f, foe, game, s) {
+    f.face(foe, 4);
+    if (f.grounded) { s.phase = 'hop'; f.vel.set(f.vel.x * 0.3, 9.5, f.vel.z * 0.3); f.grounded = false; f.pos.y += 0.02; }
+    else s.phase = 'dive';
+    game.sfx('jump');
+  },
+  update(f, foe, game, s) {
+    if (s.phase === 'hop' && (s.t > 0.24 || f.vel.y < 1.5)) s.phase = 'dive';
+    if (s.phase === 'dive') {
+      const d = f.dir;
+      f.vel.set(d.x * 3, -26, d.z * 3);
+      s.grav = 0;
+    }
+    if (s.phase === 'recover') return s.t - s.rt > 0.28;
+    return s.t > 1.6;
+  },
+  land(f, game, s) {
+    s.phase = 'recover'; s.rt = s.t; s.grav = 1;
+    f.vel.set(0, 0, 0);
+    game.shock(f, f.pos.x, f.pos.y, f.pos.z, 2.6);
+    const foe = f.foeRef;
+    if (foe) {
+      const r = rel(f, foe);
+      if (r.d < 2.6 && r.dy > -0.6 && r.dy < 1.8) f.hitDirect(foe, game, 'pound');
+    }
+  },
+  pose(f, s) {
+    if (s.phase === 'hop') return { p: PP.hop, rate: 20 };
+    if (s.phase === 'dive') return { p: PP.dive, rate: 26 };
+    return { p: PP.slam, rate: 30 };
+  },
+  aiWhen: (f, foe, d, dy) => d < 2.4 && Math.abs(dy) < 1.2,
+};
+
+const grab = {
+  id: 'grab', name: 'Grab', label: 'Grab', cd: 7,
+  start(f, foe, game, s) { f.face(foe, 3); s.phase = 'reach'; },
+  update(f, foe, game, s) {
+    const d = f.dir;
+    if (s.phase === 'reach') {
+      if (s.t < 0.16) { f.vel.x = d.x * 6; f.vel.z = d.z * 6; } else f.friction(1 / 60, 12);
+      if (s.t > 0.07 && foe) {
+        const r = rel(f, foe);
+        const busy = foe.state === 'attack' && foe.atk && foe.atk.ph === 1; // loses to attacks
+        if (r.d < 1.45 && Math.abs(r.dy) < 1.2 && foe.hittable() && foe.iframes <= 0 && !busy) {
+          if (game.grab(f, foe)) { s.phase = 'hold'; s.ht = s.t; f.vel.set(0, 0, 0); game.sfx('block'); }
+        }
+      }
+      if (s.phase === 'reach' && s.t > 0.3) { s.phase = 'miss'; s.ht = s.t; }
+    } else if (s.phase === 'hold') {
+      f.vel.set(0, 0, 0);
+      if (foe && foe.state === 'grabbed') foe.holdAt(f.pos.x + d.x * 0.45, f.pos.y + 1.75, f.pos.z + d.z * 0.45, f.yaw);
+      if (s.t - s.ht > 0.38) {
+        s.phase = 'toss'; s.ht = s.t;
+        if (foe) f.hitDirect(foe, game, 'throw', true);
+      }
+    } else if (s.phase === 'toss') return s.t - s.ht > 0.28;
+    else if (s.phase === 'miss') return s.t - s.ht > 0.25;
+    return false;
+  },
+  pose(f, s) {
+    if (s.phase === 'hold') return { p: PP.lift, rate: 16 };
+    if (s.phase === 'toss') return { p: PP.toss, rate: 30 };
+    return { p: PP.reach, rate: 28 };
+  },
+  aiWhen: (f, foe, d) => d < 1.8 && (foe.state === 'guard' || foe.state === 'blockstun' || Math.random() < 0.3),
+};
+
+const rage = {
+  id: 'rage', name: 'Rage Rush', label: 'Rage', ult: true,
+  start(f, foe, game, s) {
+    const d = f.face(foe, 10);
+    s.phase = d > 1.6 && d < 10 ? 'run' : 'flurry'; s.n = 0; s.ft = 0;
+    f.invuln = 3;
+    game.onUlt(f, this);
+  },
+  update(f, foe, game, s, dt) {
+    if (s.phase === 'run') {
+      const r = rel(f, foe);
+      f.yaw = Math.atan2(r.dx, r.dz);
+      f.vel.set((r.dx / r.d) * 22, f.vel.y, (r.dz / r.d) * 22);
+      if (r.d < 1.4 || s.t > 0.4) { s.phase = 'flurry'; s.ft = s.t; f.vel.x = f.vel.z = 0; }
+      return false;
+    }
+    if (s.phase === 'flurry') {
+      const d = f.dir;
+      f.vel.x = d.x * 1.6; f.vel.z = d.z * 1.6;
+      if (s.t - s.ft >= s.n * 0.075 + 0.05) {
+        s.n++;
+        const r = rel(f, foe);
+        if (r.d < 2.1 && Math.abs(r.dy) < 1.6) { f.yaw = Math.atan2(r.dx, r.dz); f.hitDirect(foe, game, 'rush'); }
+        else game.sfx('swing', 0.5);
+        if (s.n >= 7) { s.phase = 'upper'; s.ut = s.t; }
+      }
+      return false;
+    }
+    if (s.phase === 'upper') {
+      f.vel.x = f.vel.z = 0;
+      if (!s.hitDone && s.t - s.ut > 0.13) {
+        s.hitDone = true;
+        const r = rel(f, foe);
+        if (r.d < 2.2 && Math.abs(r.dy) < 1.8) f.hitDirect(foe, game, 'rushEnd');
+      }
+      return s.t - s.ut > 0.5;
+    }
+    return true;
+  },
+  end(f) { f.invuln = 0; },
+  pose(f, s) {
+    if (s.phase === 'run') return { p: PP.sprint, rate: 26 };
+    if (s.phase === 'flurry') return { p: s.n % 2 ? PP.punchR : PP.punchL, rate: 60 };
+    return { p: s.t - s.ut < 0.13 ? PP.upWind : PP.upper, rate: 40 };
+  },
+  aiWhen: (f, foe, d) => d < 6,
+};
+
+// ---------------- Ninja ----------------
+const NP = {
+  throwWind: pose({ bodyY: 0.9, pitch: 0.05, twist: -0.5, aLx: -1.2, aLz: 0.4, eL: -1.4, aRx: -2.6, aRz: 0.5, eR: -1.4, ...LEGS }),
+  throw: pose({ bodyY: 0.88, pitch: 0.2, twist: 0.6, aLx: -0.4, aLz: 0.7, eL: -1.0, aRx: -1.6, aRz: 0.15, eR: -0.05, ...LEGS }),
+  crouch: pose({ ...CROUCH, bodyY: 0.66, pitch: 0.45, aLx: 0.5, aLz: 0.5, eL: -0.4, aRx: -0.9, aRz: 0.5, eR: -0.8 }),
+  zip: pose({ bodyY: 0.9, pitch: 0.75, headX: -0.5, twist: 0.5, aLx: 1.1, aLz: 0.5, eL: -0.2, aRx: -1.4, aRz: -0.8, eR: 0, lLx: -1.1, kL: 1.3, lRx: 0.9, kR: 0.6 }),
+  finWind: pose({ bodyY: 0.8, pitch: 0.2, twist: -0.6, aLx: -0.6, aLz: 0.6, eL: -1.2, aRx: -1.4, aRz: 1.3, eR: -0.4, ...LEGS }),
+  fin: pose({ bodyY: 0.9, pitch: -0.2, twist: 0.5, headX: -0.3, aLx: 0.3, aLz: 0.8, eL: -0.6, aRx: -2.9, aRz: -0.2, eR: 0, lLx: -0.4, kL: 0.3, lRx: 0.4, kR: 0.3 }),
+};
+
+const kunai = {
+  id: 'kunai', name: 'Kunai', label: 'Kunai', cd: 4,
+  start(f, foe, game, s) {
+    f.face(foe, 30);
+    if (!f.grounded) { f.vel.y = Math.max(f.vel.y, 2); s.grav = 0.3; }
+    f.vel.x *= 0.3; f.vel.z *= 0.3;
+  },
+  update(f, foe, game, s) {
+    if (!s.thrown && s.t > 0.08) {
+      s.thrown = true;
+      const d = f.dir;
+      const ox = f.pos.x + d.x * 0.5, oy = f.pos.y + 1.45, oz = f.pos.z + d.z * 0.5;
+      let tx = ox + d.x * 20, ty = oy, tz = oz + d.z * 20;
+      if (foe && !foe.ko) {
+        const r = rel(f, foe);
+        if (r.d < 30) { tx = foe.pos.x; ty = foe.pos.y + 1.1; tz = foe.pos.z; }
+      }
+      const vx = tx - ox, vy = ty - oy, vz = tz - oz, l = Math.hypot(vx, vy, vz) || 1;
+      for (const a of [-0.09, 0, 0.09]) {
+        const c = Math.cos(a), sn = Math.sin(a);
+        const rx = (vx * c + vz * sn) / l, rz = (-vx * sn + vz * c) / l;
+        game.shoot(f, ox, oy, oz, rx * 30, (vy / l) * 30, rz * 30);
+      }
+      game.sfx('swing', 0.8);
+    }
+    return s.t > 0.3;
+  },
+  pose(f, s) { return { p: s.t < 0.08 ? NP.throwWind : NP.throw, rate: 40 }; },
+  aiWhen: (f, foe, d) => d > 3.5 && d < 16,
+};
+
+const step = {
+  id: 'step', name: 'Shadow Step', label: 'Step', cd: 7,
+  start(f, foe, game, s) {
+    const w = f.world;
+    const from = f.pos.clone();
+    const to = new THREE.Vector3();
+    let behind = false;
+    if (foe && !foe.ko) {
+      const r = rel(f, foe);
+      if (Math.hypot(r.d, r.dy) < 10) {
+        behind = true;
+        const fx = Math.sin(foe.yaw), fz = Math.cos(foe.yaw);
+        to.set(foe.pos.x - fx * 1.3, foe.pos.y, foe.pos.z - fz * 1.3);
+      }
+    }
+    if (!behind) {
+      const d = f.dir;
+      to.copy(f.pos);
+      for (let i = 0; i < 12; i++) { to.x += d.x * 0.5; to.z += d.z * 0.5; w.resolveXZ(to, f.r, f.h); }
+    }
+    w.resolveXZ(to, f.r, f.h);
+    const gy = w.groundAt(to.x, to.z, f.r * 0.6, to.y + 0.05);
+    if (to.y < gy) to.y = gy;
+    f.pos.copy(to);
+    f.vel.set(0, 0, 0);
+    f.grounded = to.y - gy < 0.05;
+    if (!f.grounded) s.grav = 0.2;
+    if (foe) f.yaw = Math.atan2(foe.pos.x - f.pos.x, foe.pos.z - f.pos.z);
+    f.iframes = 0.25;
+    game.blink(f, from);
+  },
+  update(f, foe, game, s) { return s.t > 0.14; },
+  pose() { return { p: NP.crouch, rate: 40 }; },
+  aiWhen: (f, foe, d) => (d > 2.5 && d < 10) || (d < 3 && (foe.state === 'guard' || foe.state === 'blockstun')),
+};
+
+const cuts = {
+  id: 'cuts', name: 'Thousand Cuts', label: 'Cuts', ult: true,
+  start(f, foe, game, s) {
+    const r = foe ? rel(f, foe) : null;
+    s.ok = r && Math.hypot(r.d, r.dy) < 14 && foe.hittable();
+    s.n = 0; s.zt = 0; s.phase = s.ok ? 'zip' : 'done';
+    f.invuln = 3; s.grav = 0; s.ghost = true; s.trail = true;
+    game.onUlt(f, this);
+    if (s.ok) this.newZip(f, foe, s);
+  },
+  newZip(f, foe, s) {
+    const a = Math.random() * TAU, h = foe.pos.y + 0.2 + Math.random() * 0.9;
+    s.ax = foe.pos.x + Math.cos(a) * 2.7; s.az = foe.pos.z + Math.sin(a) * 2.7; s.ay = h;
+    s.bx = foe.pos.x - Math.cos(a) * 2.7; s.bz = foe.pos.z - Math.sin(a) * 2.7; s.by = h + (Math.random() - 0.5) * 0.6;
+    s.zt = s.t; s.hit = false;
+    f.pos.set(s.ax, s.ay, s.az);
+    f.grounded = false;
+    f.yaw = Math.atan2(s.bx - s.ax, s.bz - s.az);
+  },
+  update(f, foe, game, s) {
+    if (s.phase === 'done') return s.t > 0.2;
+    if (s.phase === 'zip') {
+      const k = clamp((s.t - s.zt) / 0.1, 0, 1);
+      f.pos.set(s.ax + (s.bx - s.ax) * k, s.ay + (s.by - s.ay) * k, s.az + (s.bz - s.az) * k);
+      f.vel.set((s.bx - s.ax) / 0.1, 0, (s.bz - s.az) / 0.1);
+      if (!s.hit && k > 0.45) { s.hit = true; f.hitDirect(foe, game, 'cut'); }
+      if (k >= 1) {
+        s.n++;
+        if (s.n >= 5) {
+          s.phase = 'final'; s.ft = s.t;
+          const fx = foe.pos.x - f.pos.x, fz = foe.pos.z - f.pos.z, l = flat(fx, fz);
+          f.pos.set(foe.pos.x - (fx / l) * 1.2, foe.pos.y, foe.pos.z - (fz / l) * 1.2);
+          f.world.resolveXZ(f.pos, f.r, f.h);
+          f.yaw = Math.atan2(foe.pos.x - f.pos.x, foe.pos.z - f.pos.z);
+          f.vel.set(0, 0, 0);
+          s.ghost = false;
+        } else this.newZip(f, foe, s);
+      }
+      return false;
+    }
+    if (s.phase === 'final') {
+      f.vel.set(0, 0, 0);
+      if (!s.fin && s.t - s.ft > 0.16) { s.fin = true; f.hitDirect(foe, game, 'cutEnd'); }
+      if (s.t - s.ft > 0.5) return true;
+    }
+    return false;
+  },
+  end(f, s) { f.invuln = 0; if (s.phase !== 'done') f.vel.set(0, 0, 0); },
+  pose(f, s) {
+    if (s.phase === 'zip') return { p: NP.zip, rate: 50 };
+    if (s.phase === 'final') return { p: s.t - s.ft < 0.16 ? NP.finWind : NP.fin, rate: 40 };
+    return { p: NP.crouch, rate: 30 };
+  },
+  aiWhen: (f, foe, d) => d < 11,
+};
+
+// ---------------- Knight ----------------
+const KP = {
+  bash: pose({ bodyY: 0.84, pitch: 0.45, headX: -0.35, twist: -0.4, aLx: -1.55, aLz: -0.25, eL: -0.35, aRx: 0.5, aRz: 0.4, eR: -0.6,
+    lLx: -1.0, kL: 1.0, lRx: 0.8, kR: 0.4 }),
+  whirl: pose({ bodyY: 0.86, pitch: 0.05, aLx: -1.5, aLz: 1.25, eL: -0.3, aRx: -1.5, aRz: 1.3, eR: -0.02, ...LEGS }),
+  leap: pose({ bodyY: 1.0, pitch: -0.25, headX: -0.3, aLx: -2.9, aLz: 0.1, eL: -0.3, aRx: -2.95, aRz: 0.05, eR: -0.2, lLx: -1.3, kL: 1.8, lRx: -0.3, kR: 1.2 }),
+  smash: pose({ ...CROUCH, bodyY: 0.62, pitch: 0.7, headX: -0.4, aLx: -0.7, aLz: 0.3, eL: -0.3, aRx: -0.6, aRz: 0.05, eR: -0.02 }),
+};
+
+const bash = {
+  id: 'bash', name: 'Shield Bash', label: 'Bash', cd: 4,
+  start(f, foe, game, s) { f.face(foe, 9); s.phase = 'charge'; game.sfx('dash'); },
+  update(f, foe, game, s) {
+    const d = f.dir;
+    if (s.phase === 'charge') {
+      f.vel.x = d.x * 18; f.vel.z = d.z * 18;
+      if (foe) {
+        const res = f.strikeSphere(foe, game, 'bash', 1.0, 1.15, 0.85);
+        if (res) { s.phase = 'recover'; s.rt = s.t; f.vel.x *= 0.15; f.vel.z *= 0.15; }
+      }
+      if (s.phase === 'charge' && s.t > 0.32) { s.phase = 'recover'; s.rt = s.t; }
+      return false;
+    }
+    f.friction(1 / 60, 10);
+    return s.t - s.rt > 0.28;
+  },
+  pose() { return { p: KP.bash, rate: 30 }; },
+  aiWhen: (f, foe, d) => (d > 2 && d < 8) || ((foe.state === 'guard' || foe.state === 'blockstun') && d < 3),
+};
+
+const whirl = {
+  id: 'whirl', name: 'Whirlwind', label: 'Spin', cd: 7,
+  start(f, foe, game, s) { f.armor = true; s.next = 0.1; s.hits = 0; s.trail = true; game.sfx('swing', 1); },
+  update(f, foe, game, s) {
+    const sp = 4;
+    f.vel.x = f.move.x * sp; f.vel.z = f.move.z * sp;
+    if (s.t >= s.next && foe) {
+      const last = s.t >= 0.86;
+      s.next += 0.18;
+      const r = rel(f, foe);
+      if (r.d < (last ? 2.2 : 2.1) && r.dy > -0.8 && r.dy < 1.8) f.hitDirect(foe, game, last ? 'whirlEnd' : 'whirl');
+      else game.sfx('swing', 0.7);
+      if (last) s.next = 99;
+    }
+    return s.t > 1.0;
+  },
+  end(f) { f.armor = false; },
+  pose(f, s) { return { p: KP.whirl, rate: 30, spin: s.t * 17 }; },
+  aiWhen: (f, foe, d) => d < 2.3,
+};
+
+const judgment = {
+  id: 'judgment', name: 'Judgment', label: 'Judge', ult: true,
+  start(f, foe, game, s) {
+    f.invuln = 3;
+    let tx = f.pos.x + f.dir.x * 6, tz = f.pos.z + f.dir.z * 6;
+    if (foe && !foe.ko) {
+      const r = rel(f, foe);
+      if (r.d < 14) { tx = foe.pos.x; tz = foe.pos.z; f.yaw = Math.atan2(r.dx, r.dz); }
+    }
+    const vy = 15, tAir = 0.85;
+    f.vel.set((tx - f.pos.x) / tAir * 0.5, vy, (tz - f.pos.z) / tAir * 0.5);
+    f.grounded = false; f.pos.y += 0.02;
+    s.phase = 'leap';
+    game.onUlt(f, this);
+    game.sfx('jump2');
+  },
+  update(f, foe, game, s) {
+    if (s.phase === 'leap' && f.vel.y < 0) { s.phase = 'hang'; s.ht = s.t; s.grav = 0; f.vel.set(0, 0, 0); }
+    if (s.phase === 'hang') {
+      f.vel.set(0, 0, 0);
+      if (foe) f.yaw = Math.atan2(foe.pos.x - f.pos.x, foe.pos.z - f.pos.z);
+      if (s.t - s.ht > 0.16) { s.phase = 'slam'; s.trail = true; }
+    }
+    if (s.phase === 'slam') {
+      let hx = 0, hz = 0;
+      if (foe && !foe.ko) {
+        hx = clamp((foe.pos.x - f.pos.x) * 3, -10, 10);
+        hz = clamp((foe.pos.z - f.pos.z) * 3, -10, 10);
+      }
+      f.vel.set(hx, -32, hz);
+    }
+    if (s.phase === 'recover') return s.t - s.rt > 0.45;
+    return s.t > 2.5;
+  },
+  land(f, game, s) {
+    if (s.phase === 'leap') return; // still rising off a ledge
+    s.phase = 'recover'; s.rt = s.t; s.grav = 1; s.trail = false;
+    f.vel.set(0, 0, 0);
+    game.shock(f, f.pos.x, f.pos.y, f.pos.z, 4.5, true);
+    const foe = f.foeRef;
+    if (foe) {
+      const r = rel(f, foe);
+      if (r.d < 4.5 && r.dy > -1 && r.dy < 2.5) f.hitDirect(foe, game, 'judgment');
+    }
+  },
+  end(f) { f.invuln = 0; },
+  pose(f, s) {
+    if (s.phase === 'leap' || s.phase === 'hang') return { p: KP.leap, rate: 18 };
+    if (s.phase === 'slam') return { p: KP.smash, rate: 26 };
+    return { p: KP.smash, rate: 20 };
+  },
+  aiWhen: (f, foe, d) => d < 12,
+};
+
+export const ABILITIES = { pound, grab, rage, kunai, step, cuts, bash, whirl, judgment };
+
+// ---------------- projectiles (kunai) ----------------
+// The thrower's game owns its projectiles and decides hits; the other screen only shows them.
+export class Projectiles {
+  constructor(scene, world) {
+    this.world = world;
+    const g = new THREE.ConeGeometry(0.055, 0.42, 6);
+    g.rotateX(Math.PI / 2); // point along +Z
+    const mat = new THREE.MeshBasicMaterial({ color: 0x15171f });
+    this.list = Array.from({ length: 24 }, () => {
+      const m = new THREE.Mesh(g, mat);
+      m.visible = false; scene.add(m);
+      return { m, v: new THREE.Vector3(), life: 0, owner: null, target: null, live: false };
+    });
+    this.i = 0;
+    this.tmp = new THREE.Vector3();
+  }
+
+  spawn(owner, target, x, y, z, vx, vy, vz, live) {
+    const p = this.list[this.i];
+    this.i = (this.i + 1) % this.list.length;
+    p.m.position.set(x, y, z);
+    p.v.set(vx, vy, vz);
+    p.life = 1.2; p.owner = owner; p.target = target; p.live = live; p.dodged = false;
+    p.m.visible = true;
+    p.m.lookAt(this.tmp.set(x + vx, y + vy, z + vz));
+  }
+
+  update(dt, game) {
+    if (dt <= 0) return;
+    const w = this.world, m = MOVES.kunai;
+    for (const p of this.list) {
+      if (p.life <= 0) continue;
+      p.life -= dt;
+      const pos = p.m.position;
+      pos.addScaledVector(p.v, dt);
+      const lim = w.half - 0.1;
+      let stop = p.life <= 0 || pos.y < 0.05 || Math.abs(pos.x) > lim || Math.abs(pos.z) > lim;
+      if (!stop) for (const b of w.boxes) if (pos.x > b.minX && pos.x < b.maxX && pos.z > b.minZ && pos.z < b.maxZ && pos.y < b.maxY) { stop = true; break; }
+      const t = p.target;
+      if (!stop && p.live && t && t.hittable()) {
+        if (t.hurtDist(pos.x, pos.y, pos.z) < m.r + 0.42) {
+          if (t.iframes > 0) { if (!p.dodged) { p.dodged = true; game.onDodge?.(t, p.owner); } }
+          else { game.onHit(p.owner, t, m, pos.x, pos.y, pos.z); stop = true; }
+        }
+      }
+      if (stop) { p.life = 0; p.m.visible = false; }
+    }
+  }
+
+  clear() { for (const p of this.list) { p.life = 0; p.m.visible = false; } }
+}

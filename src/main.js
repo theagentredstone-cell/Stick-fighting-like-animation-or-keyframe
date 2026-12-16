@@ -3,15 +3,18 @@ import { World, buildArena } from './arena.js';
 import { Fighter, MOVES } from './fighter.js';
 import { CineCam, CAM_PRESETS } from './camera.js';
 import { Input } from './input.js';
-import { FX, Sfx } from './fx.js';
+import { FX, Sfx, Trail } from './fx.js';
 import { AI, DIFFICULTY } from './ai.js';
+import { CLASSES, CLASS_IDS, classOf } from './classes.js';
+import { ABILITIES, Projectiles } from './abilities.js';
+import { Layout } from './layout.js';
 import { Net, SnapBuffer, cleanCode, friendly, onlineBlockedHere, GITHUB_URL } from './net.js';
 
 const $ = (id) => document.getElementById(id);
 const BLUE = 0x2f5bd8, RED = 0xd23a2f, INK = 0x15171f;
 
 // ---------- settings (remembered on this device) ----------
-const settings = { cam: 'normal', shake: 'on', opp: 'fight', diff: 'normal', sound: 'on', quality: 'high' };
+const settings = { cam: 'normal', shake: 'on', opp: 'fight', diff: 'normal', sound: 'on', quality: 'high', cls: 'brawler', foeCls: 'random' };
 try {
   const saved = JSON.parse(localStorage.getItem('sf-settings') || '{}');
   delete saved.dummy; // replaced by "opp" in prototype 2
@@ -44,12 +47,18 @@ const world = new World();
 buildArena(scene, world);
 const fx = new FX(scene, world);
 const sfx = new Sfx();
-const player = new Fighter(scene, { color: BLUE, accent: INK });
-const foe = new Fighter(scene, { color: RED, accent: INK });
+const player = new Fighter(scene, { color: BLUE, accent: INK, cls: classOf(settings.cls) });
+const foe = new Fighter(scene, { color: RED, accent: INK, cls: CLASSES.brawler });
 player.onGhost = foe.onGhost = (f) => fx.ghost(f);
+player.trail = new Trail(scene); foe.trail = new Trail(scene);
+const shots = new Projectiles(scene, world);
 const cam = new CineCam(camera, world);
 const input = new Input($('stick'), $('knob'));
 const ai = new AI(foe, player);
+const layout = new Layout();
+input.stickZone = (x, y) => layout.inStickZone(x, y);
+input.onStickRest = () => layout.restStick();
+let foeClsOnline = 'brawler';
 
 // host is blue, guest is red, on both screens
 function setColors(guest) {
@@ -70,6 +79,34 @@ const bars = {
   f: { fill: $('hpF'), trail: $('hpFt'), wins: $('winsF'), last: -1 },
 };
 const combo = { hits: 0, dmg: 0, t: 0 };
+// skill buttons (touch) and the skill bar (keyboard / controller)
+const skillUI = [0, 1, 2].map((i) => ({
+  btn: $(['bS1', 'bS2', 'bUlt'][i]), bar: document.querySelectorAll('#skillbar .sk')[i], k: -1, ready: null,
+}));
+function labelSkills() {
+  player.abil.forEach((ab, i) => {
+    const u = skillUI[i];
+    u.btn.querySelector('.lbl').textContent = ab.label;
+    u.bar.querySelector('.lbl').textContent = ab.label;
+    u.btn.setAttribute('aria-label', ab.name);
+    u.k = -1;
+  });
+}
+function drawSkills() {
+  for (let i = 0; i < 3; i++) {
+    const u = skillUI[i];
+    const k = Math.round(player.skillLeft(i) * 50) / 50;
+    if (k !== u.k) {
+      u.k = k;
+      u.btn.style.setProperty('--k', k); u.bar.style.setProperty('--k', k);
+      const ready = k <= 0;
+      if (ready !== u.ready) {
+        u.ready = ready;
+        u.btn.classList.toggle('ready', ready); u.bar.classList.toggle('ready', ready);
+      }
+    }
+  }
+}
 const round = { over: false, t: 0, n: 1, winsP: 0, winsF: 0 };
 
 function showCombo() {
@@ -120,6 +157,13 @@ function drawMode() {
 }
 
 function resetPositions() {
+  if (player.cls.id !== settings.cls) { player.setClass(classOf(settings.cls)); labelSkills(); }
+  if (online.on) {
+    if (foe.cls.id !== foeClsOnline) foe.setClass(classOf(foeClsOnline));
+  } else {
+    const want = settings.foeCls === 'random' ? CLASS_IDS[(Math.random() * CLASS_IDS.length) | 0] : settings.foeCls;
+    if (foe.cls.id !== want) foe.setClass(classOf(want));
+  }
   if (online.on) {
     // symmetrical spawns facing each other: host at +z, guest at -z
     const z = online.host ? 4 : -4;
@@ -132,6 +176,7 @@ function resetPositions() {
   }
   ai.reset();
   ai.D = DIFFICULTY[settings.diff] || DIFFICULTY.normal;
+  shots.clear();
   cam.snap(player, foe);
   fx.clearMarks();
   combo.hits = 0; combo.t = 0; comboEl.classList.remove('show');
@@ -227,10 +272,12 @@ const game = {
     if (online.on) {
       // My hit on my friend: I decide it landed, they decide hit / block / parry on their side.
       const facing = Math.sin(target.yaw) * -dx + Math.cos(target.yaw) * -dz > 0.15;
-      const guess = (target.state === 'guard' || target.state === 'blockstun') && facing ? 'block' : 'hit';
+      const guarding = (target.state === 'guard' || target.state === 'blockstun') && facing;
+      const guess = guarding && !m.guardBreak && !m.unblockable ? 'block' : 'hit';
       const id = ++online.hitId;
       online.pending.set(id, { dx, dz, x, y, z, guess });
-      net.send({ t: 'hit', id, mv: att.atk ? att.atk.name : 'jab', dx, dz, dmg, x, y, z });
+      net.send({ t: 'hit', id, mv: m.name, dx, dz, dmg, x, y, z });
+      att.gainUlt(guess === 'block' ? dmg * 0.3 : dmg);
       if (guess === 'block') fxBlock(x, y, z);
       else { countCombo(dmg); fxHit(target, m, x, y, z, dx, dz, true); }
       return guess;
@@ -238,9 +285,11 @@ const game = {
 
     const res = target.receive(m, dx, dz, dmg, fighting());
     if (res === 'parry') { att.stagger(-dx, -dz); fxParry(target, x, y, z); return res; }
-    if (res === 'block') { fxBlock(x, y, z); return res; }
+    if (res === 'block') { att.gainUlt(dmg * 0.3); fxBlock(x, y, z); return res; }
+    att.gainUlt(dmg);
     if (att === player) countCombo(dmg);
     fxHit(target, m, x, y, z, dx, dz, att === player);
+    if (target.brokeGuard) callout('Guard break!', colorOf(att));
     if (target.ko) knockout(target);
     return res;
   },
@@ -277,7 +326,61 @@ const game = {
     sfx.play('thud', Math.min(1, speed / 15));
     if (online.on && f === player) net.send({ t: 'fx', k: 'down', v: speed });
   },
+  // ---------- abilities ----------
+  onUlt(f, ab) {
+    fxUlt(f, ab);
+    if (online.on && f === player) net.send({ t: 'fx', k: 'ult', id: ab.id });
+  },
+  shoot(f, x, y, z, vx, vy, vz) {
+    const target = f === player ? foe : player;
+    shots.spawn(f, target, x, y, z, vx, vy, vz, !online.on || f === player);
+    sfx.play('kunai');
+    if (online.on && f === player) net.send({ t: 'fx', k: 'kunai', p: [x, y, z], v: [vx, vy, vz] });
+  },
+  shock(f, x, y, z, r, big) {
+    fxShock(x, y, z, r, big);
+    if (online.on && f === player) net.send({ t: 'fx', k: 'shock', p: [x, y, z], r, big: !!big });
+  },
+  blink(f, from) {
+    fx.ghost(f);
+    fxBlink(from, f.pos);
+    if (online.on && f === player) net.send({ t: 'fx', k: 'blink', p: [from.x, from.y, from.z] });
+  },
+  // Grab: solo, hold the other fighter right away. Online, tell their screen to be held.
+  grab(att, victim) {
+    const d = att.dir;
+    const hx = att.pos.x + d.x * 0.45, hy = att.pos.y + 1.75, hz = att.pos.z + d.z * 0.45;
+    sfx.play('grab');
+    if (online.on) {
+      if (att !== player) return false;
+      net.send({ t: 'grab', p: [hx, hy, hz], y: att.yaw });
+      return true;
+    }
+    victim.grabbedAt(hx, hy, hz, att.yaw);
+    return true;
+  },
 };
+
+function fxUlt(f, ab) {
+  callout(`${ab.name}!`, colorOf(f), true);
+  sfx.play('ult');
+  cam.cinematic({ dur: 1.3, yaw: (Math.random() < 0.5 ? -1 : 1) * 0.9, pitch: 0.15, dist: 1.4, focus: f });
+  cam.fovKick = -8;
+  cam.addTrauma(0.25);
+  fx.ring(f.pos.x, f.pos.y + 1.1, f.pos.z, 2.2, f.mat.color.getHex());
+  slow(0.3, 0.35);
+}
+function fxShock(x, y, z, r, big) {
+  fx.shock(x, y, z, r, big);
+  fx.ring(x, y + 0.6, z, big ? 3 : 1.8);
+  cam.addTrauma(big ? 0.75 : 0.4);
+  sfx.play('shock');
+}
+function fxBlink(from, to) {
+  fx.ring(from.x, from.y + 1, from.z, 1.3);
+  fx.ring(to.x, to.y + 1, to.z, 1.3);
+  sfx.play('blink');
+}
 
 // slow motion only in solo: online, each player runs their own clock
 function slow(t, scale) {
@@ -303,7 +406,17 @@ function knockout(f) {
 function onNetMsg(m) {
   if (!m || typeof m !== 'object') return;
   switch (m.t) {
+    case 'cls': // my friend's class
+      foeClsOnline = CLASSES[m.c] ? m.c : 'brawler';
+      foe.setClass(classOf(foeClsOnline));
+      break;
+    case 'grab': { // my friend grabbed me: get held where they say, unless I'm dodging
+      const p = Array.isArray(m.p) ? m.p.map((v) => +v || 0) : null;
+      if (p && player.hittable() && player.iframes <= 0 && !round.over) player.grabbedAt(p[0], p[1], p[2], +m.y || 0, 0.9);
+      break;
+    }
     case 'hello': // guest says hi; host sends the match setup
+      if (typeof m.c === 'string' && CLASSES[m.c]) { foeClsOnline = m.c; foe.setClass(classOf(m.c)); }
       if (online.host) {
         net.send({ t: 'round', n: round.n, practice: online.practice, wins: [0, 0] });
         startRound();
@@ -326,12 +439,17 @@ function onNetMsg(m) {
       const dx = num(m.dx), dz = num(m.dz), x = num(m.x), y = num(m.y), z = num(m.z);
       const len = Math.hypot(dx, dz) || 1;
       let res = 'miss';
-      if (player.hittable() && !round.over) {
+      const grabbedOk = !mv.grab || player.state === 'grabbed';
+      if (grabbedOk && (player.hittable() || player.state === 'grabbed') && !round.over) {
         const dmg = online.practice ? 0 : Math.min(30, Math.max(0, num(m.dmg)));
         res = player.receive(mv, dx / len, dz / len, dmg, !online.practice);
         if (res === 'parry') fxParry(player, x, y, z);
         else if (res === 'block') fxBlock(x, y, z);
-        else { fxHit(player, mv, x, y, z, dx / len, dz / len, false); if (player.ko) knockout(player); }
+        else {
+          fxHit(player, mv, x, y, z, dx / len, dz / len, false);
+          if (player.brokeGuard) { callout('Guard break!', colorOf(foe)); net.send({ t: 'fx', k: 'gbreak' }); }
+          if (player.ko) knockout(player);
+        }
       }
       net.send({ t: 'hitres', id: m.id, res });
       break;
@@ -349,6 +467,18 @@ function onNetMsg(m) {
       else if (m.k === 'chase') sfx.play('chase');
       else if (m.k === 'down') { sfx.play('thud', Math.min(1, (+m.v || 5) / 15)); cam.addTrauma(0.1); }
       else if (m.k === 'dodge') { sfx.play('dodge'); callout('Dodge!', colorOf(player)); }
+      else if (m.k === 'ult' && ABILITIES[m.id]) fxUlt(foe, ABILITIES[m.id]);
+      else if (m.k === 'kunai' && Array.isArray(m.p) && Array.isArray(m.v)) {
+        const [x, y, z] = m.p.map((v) => +v || 0), [vx, vy, vz] = m.v.map((v) => +v || 0);
+        shots.spawn(foe, player, x, y, z, vx, vy, vz, false);
+        sfx.play('kunai');
+      } else if (m.k === 'shock' && Array.isArray(m.p)) {
+        const [x, y, z] = m.p.map((v) => +v || 0);
+        fxShock(x, y, z, Math.min(6, +m.r || 2), !!m.big);
+      } else if (m.k === 'blink' && Array.isArray(m.p)) {
+        const [x, y, z] = m.p.map((v) => +v || 0);
+        fxBlink({ x, y, z }, foe.pos);
+      } else if (m.k === 'gbreak') callout('Guard break!', colorOf(player));
       break;
     case 'ko': // my friend got knocked out
       foe.ko = true;
@@ -421,7 +551,7 @@ addEventListener('resize', fit);
 applyQuality();
 fit();
 
-let lastOpp = settings.opp, lastDiff = settings.diff;
+let lastOpp = settings.opp, lastDiff = settings.diff, lastFoeCls = settings.foeCls;
 function applySettings() {
   cam.preset = CAM_PRESETS[settings.cam] || CAM_PRESETS.normal;
   cam.shakeOn = settings.shake === 'on';
@@ -449,8 +579,8 @@ function openMenu() {
 function closeMenu() {
   menuEl.hidden = true;
   game.paused = false; input.enabled = true;
-  if (!online.on && (settings.opp !== lastOpp || settings.diff !== lastDiff)) {
-    lastOpp = settings.opp; lastDiff = settings.diff;
+  if (!online.on && (settings.opp !== lastOpp || settings.diff !== lastDiff || settings.foeCls !== lastFoeCls)) {
+    lastOpp = settings.opp; lastDiff = settings.diff; lastFoeCls = settings.foeCls;
     round.winsP = round.winsF = 0; round.n = 1; drawWins();
     startRound();
   }
@@ -472,7 +602,14 @@ $('reset').addEventListener('click', () => {
 $('leave').addEventListener('click', () => { menuEl.hidden = true; endOnline(''); });
 menuEl.addEventListener('click', (e) => {
   const b = e.target.closest('[data-set]');
-  if (b) { settings[b.dataset.set] = b.dataset.val; saveSettings(); applySettings(); }
+  if (b) {
+    settings[b.dataset.set] = b.dataset.val; saveSettings(); applySettings();
+    if (b.dataset.set === 'cls') pickClass(b.dataset.val);
+  }
+  if (e.target.closest('#editLayout')) {
+    menuEl.hidden = true;
+    layout.enter();
+  }
   const mb = e.target.closest('[data-match]');
   if (mb && !mb.disabled) hostSetPractice(mb.dataset.match === 'practice');
   if (e.target === menuEl) closeMenu();
@@ -577,7 +714,8 @@ function beginOnline(asHost) {
   input.enabled = true;
   resetPositions();
   drawMode();
-  if (!asHost) net.send({ t: 'hello', v: 3 });
+  net.send({ t: 'cls', c: settings.cls });
+  if (!asHost) net.send({ t: 'hello', v: 4, c: settings.cls });
   callout('Connected!', '#15171f', true);
 }
 
@@ -586,7 +724,8 @@ function endOnline(message) {
   const was = online.on;
   if (net) { const n = net; net = null; n.close(); }
   online.on = false; online.pending.clear();
-  snaps.clear();
+  snaps.clear(); shots.clear();
+  foe.puppetMode = false; foe.ghostNet = false; foe.atk = null;
   if (!was && !message) return;
   setColors(false);
   round.n = 1; round.winsP = round.winsF = 0; round.over = false;
@@ -600,6 +739,27 @@ function endOnline(message) {
   drawMode();
 }
 addEventListener('pagehide', () => { if (net) net.close(); });
+
+// ---------- class picker ----------
+const classesEl = $('classes');
+classesEl.innerHTML = CLASS_IDS.map((id) => {
+  const c = CLASSES[id];
+  const bars = Object.entries(c.stats).map(([k, v]) => `<span class="stat"><small>${k}</small><i><b style="width:${Math.round(v * 100)}%"></b></i></span>`).join('');
+  return `<button class="clsCard" data-cls="${id}" aria-pressed="false"><strong>${c.name}</strong><span class="blurb">${c.blurb}</span><span class="stats">${bars}</span></button>`;
+}).join('');
+function pickClass(id) {
+  if (!CLASSES[id]) return;
+  settings.cls = id; saveSettings();
+  for (const b of classesEl.querySelectorAll('[data-cls]')) b.setAttribute('aria-pressed', String(b.dataset.cls === id));
+  for (const b of document.querySelectorAll('[data-set="cls"]')) b.setAttribute('aria-pressed', String(b.dataset.val === id));
+  // mid-match: switch right away (health keeps its share)
+  if (player.cls.id !== id) { player.setClass(classOf(id)); labelSkills(); }
+  if (online.on && net) net.send({ t: 'cls', c: id });
+}
+classesEl.addEventListener('click', (e) => { const b = e.target.closest('[data-cls]'); if (b) pickClass(b.dataset.cls); });
+pickClass(settings.cls);
+labelSkills();
+layout.onDone = () => { menuEl.hidden = false; };
 
 $('ghLink').href = GITHUB_URL;
 input.enabled = false;
@@ -639,7 +799,7 @@ function frame(now) {
   const wx = -Math.cos(yaw) * inp.mx + Math.sin(yaw) * inp.my;
   const wz = Math.sin(yaw) * inp.mx + Math.cos(yaw) * inp.my;
   if (!game.paused && !(round.over && player.ko)) {
-    player.feed({ mx: wx, mz: wz, jump: inp.jump, jumpHeld: inp.jumpHeld, attack: inp.attack, dash: inp.dash, guard: inp.guard });
+    player.feed({ mx: wx, mz: wz, jump: inp.jump, jumpHeld: inp.jumpHeld, attack: inp.attack, dash: inp.dash, guard: inp.guard, s1: inp.s1, s2: inp.s2, ult: inp.ult });
   }
 
   if (online.on) game.hitstop = Math.min(game.hitstop, 0.06);
@@ -705,6 +865,9 @@ function frame(now) {
     hint.classList.toggle('show', c);
   }
 
+  shots.update(sdt, game);
+  player.trail.update(rdt); foe.trail.update(rdt);
+  drawSkills();
   drawBar(bars.p, player);
   drawBar(bars.f, foe);
   fx.update(sdt > 0 ? sdt : online.on ? rdt : 0, rdt, camera);
@@ -716,4 +879,4 @@ function frame(now) {
   if (fpsAcc > 0.5) { fpsEl.textContent = `${Math.round(fpsN / fpsAcc)} fps`; fpsAcc = 0; fpsN = 0; }
 }
 requestAnimationFrame(frame);
-window.__sf = { player, foe, dummy: foe, cam, game, input, ai, round, settings, online, get net() { return net; } };
+window.__sf = { player, foe, dummy: foe, cam, game, input, ai, round, settings, online, layout, shots, CLASSES, get net() { return net; } };

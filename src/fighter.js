@@ -1,103 +1,30 @@
 import * as THREE from 'three';
+import { TAU, clamp, wrap, damp, ease, I, P, mirror } from './pose.js';
+import { MOVES } from './moves.js';
+import { CLASSES, abilitiesOf } from './classes.js';
 
-const TAU = Math.PI * 2;
-const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-const wrap = (a) => { a = (a + Math.PI) % TAU; if (a < 0) a += TAU; return a - Math.PI; };
-const damp = (k, dt) => 1 - Math.exp(-k * dt);
-const ease = (t) => t * t * (3 - 2 * t);
+export { MOVES };
 
-// ---------- tuning ----------
+// ---------- tuning (base values; classes scale some of them) ----------
 export const T = {
   maxSpeed: 8.5, accelGround: 70, accelAir: 42,
   jump: 12.5, doubleJump: 11.5, wallJumpUp: 12.5, wallJumpOut: 8,
   wallClimb: 9.5, wallSlide: 3.2,
   gravity: 34, fallMult: 1.3, maxFall: 30,
   dashSpeed: 24, dashTime: 0.16, dashCooldown: 0.42, dodgeTime: 0.15,
-  guardSpeed: 3.2, parryWindow: 0.16,
+  guardSpeed: 3.2,
   chaseSpeed: 34, chaseWindow: 0.75,
 };
-
-// ---------- poses ----------
-// Every pose is a list of joint angles. Arms and legs use "outward" for sideways (mirrored per side).
-const K = ['bodyY', 'pitch', 'roll', 'spin', 'torsoX', 'twist', 'headX',
-  'aLx', 'aLz', 'eL', 'aRx', 'aRz', 'eR', 'lLx', 'lLz', 'kL', 'lRx', 'lRz', 'kR'];
-const I = Object.fromEntries(K.map((k, i) => [k, i]));
-const BASE = { bodyY: 0.95, pitch: 0, roll: 0, spin: 0, torsoX: 0, twist: 0, headX: 0,
-  aLx: 0, aLz: 0.15, eL: -0.3, aRx: 0, aRz: 0.15, eR: -0.3,
-  lLx: 0, lLz: 0.06, kL: 0.05, lRx: 0, lRz: 0.06, kR: 0.05 };
-const pose = (o) => Float32Array.from(K, (k) => (k in o ? o[k] : BASE[k]));
-const mirror = (p) => {
-  const m = p.slice();
-  const sw = (a, b) => { m[I[a]] = p[I[b]]; m[I[b]] = p[I[a]]; };
-  sw('aLx', 'aRx'); sw('aLz', 'aRz'); sw('eL', 'eR'); sw('lLx', 'lRx'); sw('lLz', 'lRz'); sw('kL', 'kR');
-  m[I.twist] = -p[I.twist]; m[I.roll] = -p[I.roll]; m[I.spin] = -p[I.spin];
-  return m;
-};
-
-const P = {
-  guard: pose({ bodyY: 0.9, pitch: 0.08, twist: -0.35, torsoX: 0.06, headX: -0.06,
-    aLx: -1.0, aLz: 0.3, eL: -1.9, aRx: -0.6, aRz: 0.35, eR: -2.2,
-    lLx: -0.35, lLz: 0.1, kL: 0.35, lRx: 0.3, lRz: 0.12, kR: 0.35 }),
-  rise: pose({ bodyY: 0.98, pitch: 0.05, aLx: -2.3, aLz: 0.5, eL: -0.5, aRx: -1.7, aRz: 0.6, eR: -0.8,
-    lLx: -1.1, kL: 1.6, lRx: -0.2, kR: 0.9 }),
-  fall: pose({ bodyY: 0.95, pitch: 0.1, aLx: -0.4, aLz: 1.2, eL: -0.6, aRx: -0.2, aRz: 1.1, eR: -0.5,
-    lLx: -0.5, kL: 0.6, lRx: 0.3, kR: 0.8 }),
-  tuck: pose({ bodyY: 1.05, torsoX: 0.3, aLx: -1.3, aLz: 0.3, eL: -1.4, aRx: -1.3, aRz: 0.3, eR: -1.4,
-    lLx: -1.9, kL: 2.3, lRx: -1.8, kR: 2.3 }),
-  wall: pose({ bodyY: 0.95, pitch: -0.15, aLx: -2.0, aLz: 0.9, eL: -0.6, aRx: -0.6, aRz: 1.0, eR: -0.9,
-    lLx: -0.9, kL: 1.3, lRx: 0.1, kR: 0.4, headX: -0.2 }),
-  dash: pose({ bodyY: 0.85, pitch: 0.6, headX: -0.45, aLx: 1.2, aLz: 0.35, eL: -0.2, aRx: 1.1, aRz: 0.35, eR: -0.2,
-    lLx: -1.0, kL: 1.1, lRx: 0.9, kR: 0.5 }),
-  land: pose({ bodyY: 0.62, pitch: 0.3, aLx: -0.5, aLz: 0.5, eL: -1.2, aRx: -0.4, aRz: 0.5, eR: -1.2,
-    lLx: -0.9, lLz: 0.2, kL: 1.6, lRx: -0.5, lRz: 0.2, kR: 1.4 }),
-  hit: pose({ bodyY: 0.9, pitch: -0.35, torsoX: -0.25, headX: -0.5, aLx: 0.5, aLz: 0.8, eL: -0.6,
-    aRx: 0.3, aRz: 0.9, eR: -0.4, lLx: -0.3, kL: 0.4, lRx: 0.35, kR: 0.3 }),
-  launched: pose({ bodyY: 0.95, headX: -0.5, aLx: -2.6, aLz: 1.0, eL: -0.3, aRx: -2.2, aRz: 1.2, eR: -0.6,
-    lLx: -0.6, lLz: 0.4, kL: 0.8, lRx: 0.3, lRz: 0.4, kR: 1.0 }),
-  block: pose({ bodyY: 0.84, pitch: 0.14, twist: -0.2, torsoX: 0.1, headX: 0.08,
-    aLx: -1.5, aLz: -0.35, eL: -2.1, aRx: -1.35, aRz: -0.25, eR: -2.2,
-    lLx: -0.45, lLz: 0.14, kL: 0.6, lRx: 0.35, lRz: 0.16, kR: 0.55 }),
-  mantle: pose({ bodyY: 0.72, pitch: 0.55, headX: -0.4, aLx: -0.9, aLz: 0.3, eL: -0.3, aRx: -0.9, aRz: 0.3, eR: -0.3,
-    lLx: -1.4, kL: 2.0, lRx: -0.4, kR: 1.5 }),
-  stagger: pose({ bodyY: 0.88, pitch: -0.55, torsoX: -0.3, headX: -0.6, aLx: 0.9, aLz: 1.1, eL: -0.4,
-    aRx: 0.6, aRz: 1.2, eR: -0.3, lLx: -0.5, kL: 0.5, lRx: 0.4, kR: 0.4 }),
-  down: pose({ bodyY: 0.22, pitch: -1.5, headX: 0.3, aLx: -2.7, aLz: 0.5, eL: -0.2, aRx: -2.9, aRz: 0.7, eR: -0.4,
-    lLx: -0.1, lLz: 0.2, kL: 0.2, lRx: 0.05, lRz: 0.15, kR: 0.5 }),
-};
-
-// ---------- moves ----------
-// t: [startup, active, recovery] seconds. kb: [push away, push up]. reach/h/r: hit sphere.
-export const MOVES = {
-  jab: { t: [0.05, 0.07, 0.17], dmg: 4, reach: 1.05, h: 1.4, r: 0.6, kb: [2.5, 0], stun: 0.32, lunge: 7, next: 'cross', shake: 0.2,
-    wind: pose({ bodyY: 0.9, pitch: 0.08, twist: -0.25, aLx: -0.9, aLz: 0.3, eL: -2.3, aRx: -0.6, aRz: 0.35, eR: -2.2,
-      lLx: -0.35, lLz: 0.1, kL: 0.35, lRx: 0.3, lRz: 0.12, kR: 0.35 }),
-    strike: pose({ bodyY: 0.88, pitch: 0.15, twist: -0.7, headX: -0.1, aLx: -1.6, aLz: 0.65, eL: -0.05,
-      aRx: -0.7, aRz: 0.4, eR: -2.2, lLx: -0.5, lLz: 0.1, kL: 0.45, lRx: 0.4, lRz: 0.12, kR: 0.3 }) },
-  cross: { t: [0.06, 0.08, 0.2], dmg: 5, reach: 1.15, h: 1.4, r: 0.6, kb: [3.5, 0], stun: 0.36, lunge: 7, next: 'kick', shake: 0.25,
-    wind: pose({ bodyY: 0.88, pitch: 0.05, twist: -0.6, aLx: -1.0, aLz: 0.3, eL: -1.9, aRx: -0.5, aRz: 0.4, eR: -2.3,
-      lLx: -0.4, lLz: 0.1, kL: 0.4, lRx: 0.35, lRz: 0.12, kR: 0.4 }),
-    strike: pose({ bodyY: 0.86, pitch: 0.2, twist: 0.85, headX: -0.15, aLx: -1.0, aLz: 0.3, eL: -2.0,
-      aRx: -1.6, aRz: 0.75, eR: -0.05, lLx: -0.55, lLz: 0.1, kL: 0.5, lRx: 0.5, lRz: 0.12, kR: 0.15 }) },
-  kick: { t: [0.13, 0.1, 0.34], dmg: 9, reach: 1.35, h: 1.15, r: 0.75, kb: [5, 12.5], launch: true, lunge: 6, shake: 0.5, spin: true,
-    wind: pose({ bodyY: 0.92, pitch: -0.05, aLx: -0.8, aLz: 0.6, eL: -1.8, aRx: -0.3, aRz: 0.8, eR: -1.6,
-      lLx: -0.1, lLz: 0.08, kL: 0.3, lRx: -0.6, lRz: 1.0, kR: 2.0 }),
-    strike: pose({ bodyY: 0.95, roll: -0.45, spin: Math.PI / 2, aLx: -0.4, aLz: 1.2, eL: -1.0, aRx: 0.3, aRz: 0.9, eR: -0.8,
-      lLx: 0.05, lLz: 0.25, kL: 0.2, lRx: -0.15, lRz: 1.5, kR: 0.05, headX: 0.1 }) },
-  airKick: { t: [0.05, 0.12, 0.2], dmg: 6, reach: 1.15, h: 0.8, r: 0.75, kb: [3, 7.5], air: true, bounce: 7.5, lunge: 6, shake: 0.25,
-    wind: pose({ bodyY: 1.0, pitch: -0.1, lLx: -1.6, kL: 2.0, lRx: -0.3, kR: 1.2, aLx: -0.8, aLz: 0.6, eL: -1.5, aRx: -0.6, aRz: 0.6, eR: -1.5 }),
-    strike: pose({ bodyY: 1.0, pitch: -0.35, headX: 0.2, lLx: -1.75, kL: 0.0, lRx: 0.2, kR: 1.6, aLx: 0.6, aLz: 0.7, eL: -0.6, aRx: 0.8, aRz: 0.6, eR: -0.4 }) },
-  airSlam: { t: [0.1, 0.1, 0.25], dmg: 8, reach: 1.0, h: 0.5, r: 0.85, kb: [5, -22], air: true, launch: true, slam: true, bounce: 5, lunge: 5, shake: 0.55,
-    wind: pose({ bodyY: 1.0, pitch: -0.5, lRx: -2.6, kR: 0.2, lLx: 0.2, kL: 0.8, aLx: -0.5, aLz: 1.0, aRx: -0.5, aRz: 1.0 }),
-    strike: pose({ bodyY: 0.95, pitch: 0.35, lRx: -0.9, kR: 0.0, lLx: 0.4, kL: 1.0, aLx: 0.5, aLz: 0.9, eL: -0.4, aRx: 0.5, aRz: 0.9, eR: -0.4 }) },
-  dashKick: { t: [0.04, 0.14, 0.3], dmg: 10, reach: 1.3, h: 1.0, r: 0.8, kb: [17, 6], launch: true, lunge: 16, shake: 0.55,
-    wind: P.dash,
-    strike: pose({ bodyY: 1.0, pitch: -0.45, headX: 0.35, lLx: -1.55, kL: 0.0, lRx: -0.6, kR: 2.0, aLx: 1.0, aLz: 0.5, eL: -0.3, aRx: -1.4, aRz: 0.5, eR: -1.5 }) },
-};
+const SLOTS = ['s1', 's2', 'ult'];
 
 // ---------- shared geometry ----------
 const GEO = {};
 const geo = (key, make) => GEO[key] || (GEO[key] = make());
 const OUT = 0.03;
+const INK = new THREE.MeshBasicMaterial({ color: 0x15171f, side: THREE.BackSide });
+const STEEL = new THREE.MeshToonMaterial({ color: 0xdfe3ea });
+const DARK = new THREE.MeshToonMaterial({ color: 0x2a2d36 });
+const WRAP = new THREE.MeshToonMaterial({ color: 0xf1ece0 });
 
 function radialTexture() {
   const c = document.createElement('canvas');
@@ -112,8 +39,15 @@ function radialTexture() {
 }
 let SHADOW_TEX = null;
 
+// a mesh plus a slightly bigger inked back-face copy, for the drawn outline look
+function inked(geoKey, make, outKey, makeOut, mat) {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(geo(outKey, makeOut), INK), new THREE.Mesh(geo(geoKey, make), mat));
+  return g;
+}
+
 export class Fighter {
-  constructor(scene, { color, accent }) {
+  constructor(scene, { color, accent, cls }) {
     this.pos = new THREE.Vector3();
     this.vel = new THREE.Vector3();
     this.yaw = 0;
@@ -122,27 +56,29 @@ export class Fighter {
     this.grounded = true; this.coyote = 0;
     this.airJumps = 1; this.airDashes = 1; this.airAtks = 0;
     this.state = 'move'; this.st = 0;
-    this.buf = { jump: 0, attack: 0, dash: 0 };
+    this.buf = { jump: 0, attack: 0, dash: 0, s1: 0, s2: 0, ult: 0 };
     this.jumpHeld = false; this.jumpCut = true; this.move = { x: 0, z: 0 };
     this.guardHeld = false; this.guardT = 9; this.blockstun = 0;
-    this.dashCd = 0; this.jumpT = 9; this.iframes = 0;
-    this.wallT = 0; this.wallN = [0, 0]; this.wallLock = 0; this.wallClimbUsed = false;
+    this.dashCd = 0; this.jumpT = 9; this.iframes = 0; this.invuln = 0; this.armor = false;
+    this.wallT = 0; this.wallN = [0, 0]; this.wallLock = 0; this.climbs = 1;
     this.lastWallN = null; this.sameWall = 0; this.climbT = 0; this.slideT = 0;
     this.flipT = -1; this.tumble = 0; this.tumbleV = 0; this.splatted = false; this.bounces = 0;
     this.atk = null; this.lunge = 0; this.hitstun = 0; this.parried = false;
     this.chaseT = 0; this.chaseTarget = null; this.mantle = null;
+    this.skill = null; this.cd = [0, 0]; this.ult = 0; this.grab = null; this.brokeGuard = false;
     this.comboHits = 0; this.lastHitT = 9;
     this.flash = 0; this.landT = 0; this.runP = 0;
     this.ghostT = 0; this.time = Math.random() * 10;
-    this.foeFace = true;
+    this.trailOn = false; this.trail = null; this.puppetMode = false;
+    this.foeFace = true; this.world = null; this.foeRef = null;
     this.cur = P.guard.slice(); this.tgt = P.guard.slice();
     this.build(scene, color, accent);
+    this.setClass(cls || CLASSES.brawler);
   }
 
   // ---------- rig ----------
   build(scene, color, accent) {
     const mat = new THREE.MeshToonMaterial({ color });
-    const ink = new THREE.MeshBasicMaterial({ color: 0x15171f, side: THREE.BackSide });
     const band = new THREE.MeshToonMaterial({ color: accent });
     this.mat = mat;
     this.meshes = [];
@@ -150,13 +86,14 @@ export class Fighter {
     const limb = (parent, len, rad, up = false) => {
       const g = geo(`c${len}_${rad}`, () => new THREE.CapsuleGeometry(rad, len, 4, 10));
       const go = geo(`o${len}_${rad}`, () => new THREE.CapsuleGeometry(rad + OUT, len, 4, 10));
-      const m = new THREE.Mesh(g, mat), o = new THREE.Mesh(go, ink);
+      const m = new THREE.Mesh(g, mat), o = new THREE.Mesh(go, INK);
       m.position.y = o.position.y = up ? len / 2 : -len / 2;
       parent.add(o, m);
       this.meshes.push(m);
       return m;
     };
     const joint = (parent, x, y, z = 0) => { const j = new THREE.Group(); j.position.set(x, y, z); parent.add(j); return j; };
+    this.joint = joint;
 
     const root = (this.root = new THREE.Group());
     const body = (this.body = joint(root, 0, 0.95));
@@ -167,20 +104,22 @@ export class Fighter {
     const hg = geo('head', () => new THREE.SphereGeometry(0.22, 18, 14));
     const hgo = geo('headO', () => new THREE.SphereGeometry(0.22 + OUT, 18, 14));
     const head = new THREE.Mesh(hg, mat); head.position.y = 0.24;
-    const headO = new THREE.Mesh(hgo, ink); headO.position.y = 0.24;
+    const headO = new THREE.Mesh(hgo, INK); headO.position.y = 0.24;
     neck.add(headO, head);
     this.meshes.push(head);
     // headband with two trailing tails: shows which way the fighter faces
+    this.band = new THREE.Group();
+    neck.add(this.band);
     const ring = new THREE.Mesh(geo('band', () => new THREE.TorusGeometry(0.215, 0.035, 6, 20)), band);
     ring.position.y = 0.29; ring.rotation.x = Math.PI / 2 - 0.12;
-    neck.add(ring);
+    this.band.add(ring);
     this.tails = [];
     for (const s of [-1, 1]) {
-      const t = joint(neck, s * 0.05, 0.3, -0.2);
+      const t = joint(this.band, s * 0.05, 0.3, -0.2);
       const tm = new THREE.Mesh(geo('tail', () => new THREE.CapsuleGeometry(0.03, 0.34, 2, 6)), band);
       tm.position.y = -0.17;
       t.add(tm);
-      t.userData.side = s;
+      t.userData.side = s; t.userData.mesh = tm;
       this.tails.push(t);
     }
     // arms (character's left is +X when facing +Z)
@@ -188,12 +127,16 @@ export class Fighter {
     this.elbL = joint(this.armL, 0, -0.36); limb(this.elbL, 0.34, 0.065);
     this.armR = joint(torso, -0.17, 0.5); limb(this.armR, 0.36, 0.07);
     this.elbR = joint(this.armR, 0, -0.36); limb(this.elbR, 0.34, 0.065);
+    this.handL = joint(this.elbL, 0, -0.36);
+    this.handR = joint(this.elbR, 0, -0.36);
     // legs
     this.legL = joint(body, 0.11, 0); limb(this.legL, 0.44, 0.08);
     this.kneeL = joint(this.legL, 0, -0.44); limb(this.kneeL, 0.44, 0.075);
     this.legR = joint(body, -0.11, 0); limb(this.legR, 0.44, 0.08);
     this.kneeR = joint(this.legR, 0, -0.44); limb(this.kneeR, 0.44, 0.075);
 
+    this.gear = new THREE.Group(); // everything class-specific hangs off joints and is listed here
+    this.gearParts = [];
     scene.add(root);
 
     SHADOW_TEX = SHADOW_TEX || radialTexture();
@@ -206,11 +149,84 @@ export class Fighter {
     scene.add(this.shadow);
   }
 
+  // weapons, shield, helm, fist wraps
+  buildGear(kind) {
+    for (const p of this.gearParts) p.parent && p.parent.remove(p);
+    this.gearParts = [];
+    this.bladeBase = this.bladeTip = null;
+    const add = (parent, obj) => { parent.add(obj); this.gearParts.push(obj); return obj; };
+    const hand = (r, m) => {
+      for (const h of [this.handL, this.handR]) {
+        const g = inked(`hand${r}`, () => new THREE.SphereGeometry(r, 12, 10), `handO${r}`, () => new THREE.SphereGeometry(r + OUT, 12, 10), m);
+        add(h, g);
+      }
+    };
+    const blade = (len, wid, guardW, tilt) => {
+      const g = new THREE.Group();
+      g.rotation.x = tilt;
+      const handle = inked(`hdl${len}`, () => new THREE.CapsuleGeometry(0.028, 0.18, 2, 6), `hdlO${len}`, () => new THREE.CapsuleGeometry(0.028 + OUT, 0.18, 2, 6), DARK);
+      handle.position.y = 0.0;
+      const cross = inked(`crs${guardW}`, () => new THREE.BoxGeometry(guardW, 0.04, 0.07), `crsO${guardW}`, () => new THREE.BoxGeometry(guardW + 0.05, 0.09, 0.12), DARK);
+      cross.position.y = -0.12;
+      const bl = inked(`bld${len}_${wid}`, () => new THREE.BoxGeometry(0.03, len, wid), `bldO${len}_${wid}`, () => new THREE.BoxGeometry(0.075, len + 0.05, wid + 0.05), STEEL);
+      bl.position.y = -0.14 - len / 2;
+      g.add(handle, cross, bl);
+      this.bladeBase = new THREE.Object3D(); this.bladeBase.position.y = -0.2; g.add(this.bladeBase);
+      this.bladeTip = new THREE.Object3D(); this.bladeTip.position.y = -0.14 - len; g.add(this.bladeTip);
+      add(this.handR, g);
+    };
+    this.band.visible = true;
+    for (const t of this.tails) { t.userData.mesh.scale.set(1, 1, 1); t.userData.mesh.position.y = -0.17; }
+    if (kind === 'fists') hand(0.105, WRAP);
+    if (kind === 'katana') {
+      hand(0.07, this.mat);
+      blade(0.88, 0.07, 0.14, -0.35);
+      for (const t of this.tails) { t.userData.mesh.scale.set(1, 1.9, 1); t.userData.mesh.position.y = -0.17 * 1.9; }
+    }
+    if (kind === 'sword') {
+      hand(0.075, this.mat);
+      blade(1.0, 0.11, 0.3, -0.3);
+      // shield on the left forearm, facing out
+      const sh = inked('shield', () => new THREE.CylinderGeometry(0.3, 0.3, 0.05, 22), 'shieldO', () => new THREE.CylinderGeometry(0.33, 0.33, 0.1, 22), STEEL);
+      sh.rotation.x = Math.PI / 2; sh.position.set(0, -0.18, -0.09);
+      const boss = new THREE.Mesh(geo('boss', () => new THREE.SphereGeometry(0.08, 10, 8)), this.mat);
+      boss.position.y = 0.04; sh.add(boss);
+      add(this.elbL, sh);
+      // helm with a visor slit instead of the headband
+      this.band.visible = false;
+      const helm = inked('helm', () => new THREE.SphereGeometry(0.245, 18, 10, 0, TAU, 0, Math.PI * 0.56),
+        'helmO', () => new THREE.SphereGeometry(0.245 + OUT, 18, 10, 0, TAU, 0, Math.PI * 0.56), STEEL);
+      helm.position.y = 0.22;
+      const slit = new THREE.Mesh(geo('slit', () => new THREE.BoxGeometry(0.3, 0.035, 0.08)), DARK);
+      slit.position.set(0, 0.25, 0.2);
+      const crest = inked('crest', () => new THREE.BoxGeometry(0.04, 0.12, 0.3), 'crestO', () => new THREE.BoxGeometry(0.09, 0.17, 0.35), this.mat);
+      crest.position.set(0, 0.47, -0.02);
+      add(this.neck, helm); add(this.neck, slit); add(this.neck, crest);
+    }
+  }
+
+  setClass(cls) {
+    this.cls = cls;
+    this.abil = abilitiesOf(cls);
+    const ratio = this.maxHp ? this.hp / this.maxHp : 1;
+    this.maxHp = cls.hp;
+    this.hp = Math.max(1, Math.round(cls.hp * ratio));
+    this.spdMax = T.maxSpeed * cls.speed;
+    this.jmp = cls.jump;
+    this.idle = P[cls.idle] || P.guard;
+    this.cd = [0, 0]; this.ult = 0;
+    if (this.state === 'skill') this.setState('move');
+    this.buildGear(cls.gear);
+  }
+
   // ---------- input ----------
   feed(c) {
     if (c.jump) this.buf.jump = 0.14;
     if (c.attack) this.buf.attack = 0.2;
     if (c.dash) this.buf.dash = 0.14;
+    if (c.s1) this.buf.s1 = 0.2;
+    if (c.s2) this.buf.s2 = 0.2;
+    if (c.ult) this.buf.ult = 0.2;
     this.jumpHeld = !!c.jumpHeld;
     const g = !!c.guard;
     if (g && !this.guardHeld) this.guardT = 0;
@@ -218,19 +234,36 @@ export class Fighter {
     this.move.x = c.mx || 0; this.move.z = c.mz || 0;
   }
 
-  hittable() { return !this.ko && this.state !== 'down' && this.state !== 'getup'; }
+  hittable() { return !this.ko && this.invuln <= 0 && this.state !== 'down' && this.state !== 'getup'; }
   get dir() { return { x: Math.sin(this.yaw), z: Math.cos(this.yaw) }; }
   chest(v) { return v.set(this.pos.x, this.pos.y + 1.2, this.pos.z); }
   // true while a chase (Dash or Jump after a launch) is possible
   canChase(foe) { return this.chaseT > 0 && foe && foe.state === 'launched' && !foe.ko && (this.state === 'attack' || this.state === 'move'); }
+  // seconds left on a skill's cooldown, 0..1 of the full time (ult: 1 - charge)
+  skillLeft(i) {
+    if (i === 2) return 1 - this.ult / 100;
+    return this.abil[i] ? clamp(this.cd[i] / this.abil[i].cd, 0, 1) : 0;
+  }
+  gainUlt(v) { if (this.state !== 'skill' || !this.skill || !this.skill.ab.ult) this.ult = Math.min(100, this.ult + v); }
+
+  // turn toward the foe if it's within range; returns the flat distance
+  face(foe, range) {
+    if (!foe || foe.ko) return Infinity;
+    const dx = foe.pos.x - this.pos.x, dz = foe.pos.z - this.pos.z, d = Math.hypot(dx, dz);
+    if (d < range && d > 0.01) this.yaw = Math.atan2(dx, dz);
+    return d;
+  }
 
   // ---------- simulation ----------
   update(dt, world, foe, game) {
+    this.world = world; this.foeRef = foe;
     this.time += dt;
     for (const k in this.buf) this.buf[k] -= dt;
     this.dashCd -= dt; this.wallT -= dt; this.coyote -= dt; this.flash -= dt; this.landT -= dt;
     this.wallLock -= dt; this.st += dt; this.jumpT += dt; this.iframes -= dt; this.guardT += dt;
     this.chaseT -= dt; this.lastHitT += dt; this.climbT -= dt; this.slideT -= dt;
+    if (this.state !== 'skill') this.invuln -= dt;
+    this.cd[0] = Math.max(0, this.cd[0] - dt); this.cd[1] = Math.max(0, this.cd[1] - dt);
 
     switch (this.state) {
       case 'move': this.sMove(dt, foe, game); break;
@@ -242,7 +275,9 @@ export class Fighter {
       case 'dash': this.sDash(dt, foe, game); break;
       case 'chase': this.sChase(dt, foe, game); break;
       case 'attack': this.sAttack(dt, foe, game); break;
+      case 'skill': this.sSkill(dt, foe, game); break;
       case 'mantle': this.sMantle(dt, game); break;
+      case 'grabbed': this.sGrabbed(dt); break;
       case 'hitstun':
         if (this.grounded) this.friction(dt, 10);
         if ((this.hitstun -= dt) <= 0) this.setState('move');
@@ -266,17 +301,24 @@ export class Fighter {
         if (this.st > 0.35) this.setState('move');
         break;
     }
-    if (this.state !== 'mantle') this.physics(dt, world, game);
+    if (this.state !== 'mantle' && this.state !== 'grabbed') this.physics(dt, world, game);
     this.animate(dt);
   }
 
   setState(s) {
     this.cur[I.spin] = wrap(this.cur[I.spin]);
     this.cur[I.pitch] = wrap(this.cur[I.pitch]);
-    if ((s === 'move' || s === 'guard') && this.state !== 'attack' && this.state !== 'dash') this.comboHits = 0;
+    if (this.state === 'skill' && s !== 'skill' && this.skill) {
+      const sk = this.skill;
+      this.skill = null;
+      sk.ab.end?.(this, sk);
+      this.armor = false;
+    }
+    if ((s === 'move' || s === 'guard') && this.state !== 'attack' && this.state !== 'dash' && this.state !== 'skill') this.comboHits = 0;
     this.state = s; this.st = 0;
     if (s !== 'attack') this.atk = null;
     if (s !== 'hitstun') this.parried = false;
+    if (s !== 'grabbed') this.grab = null;
   }
 
   friction(dt, k) { const f = Math.exp(-k * dt); this.vel.x *= f; this.vel.z *= f; }
@@ -293,11 +335,11 @@ export class Fighter {
     const { x: mx, z: mz } = this.move;
     const mag = Math.min(1, Math.hypot(mx, mz));
     if (this.guardHeld && this.grounded) { this.setState('guard'); return; }
-    if (this.grounded) this.steer(dt, T.maxSpeed, T.accelGround);
+    if (this.grounded) this.steer(dt, this.spdMax, T.accelGround);
     else if (this.wallLock <= 0 && mag > 0.1) {
       // in the air: steer, but don't kill speed you already have (dash jumps, wall jumps)
       const sp = Math.hypot(this.vel.x, this.vel.z);
-      this.steer(dt, Math.max(T.maxSpeed, sp), T.accelAir);
+      this.steer(dt, Math.max(this.spdMax, sp), T.accelAir);
     }
     if (mag > 0.1) {
       this.turnTo(Math.atan2(mx, mz), this.grounded ? 18 : 10, dt);
@@ -305,14 +347,14 @@ export class Fighter {
       const dx = foe.pos.x - this.pos.x, dz = foe.pos.z - this.pos.z;
       if (dx * dx + dz * dz < 81) this.turnTo(Math.atan2(dx, dz), 6, dt);
     }
-    // walls: run up a wall once, then slide down it slowly
+    // walls: run up a wall (twice for the ninja), then slide down it slowly
     if (!this.grounded && this.wallT > 0) {
       const [nx, nz] = this.wallN;
       const into = -(mx * nx + mz * nz);
       if (into > 0.35) {
-        if (!this.wallClimbUsed && this.vel.y > -4) {
+        if (this.climbs > 0 && this.vel.y > -4 && this.climbT <= 0) {
           this.vel.y = Math.max(this.vel.y, T.wallClimb);
-          this.wallClimbUsed = true; this.climbT = 0.3; this.flipT = -1;
+          this.climbs--; this.climbT = 0.3; this.flipT = -1;
           this.yaw = Math.atan2(-nx, -nz);
           game.sfx('climb');
         } else if (this.vel.y < 0) {
@@ -323,6 +365,7 @@ export class Fighter {
       }
     }
     if (this.tryChase(foe, game)) return;
+    if (this.trySkill(foe, game)) return;
     if (this.tryAttack(foe, game)) return;
     if (this.tryDash(game)) return;
     this.tryJump(game);
@@ -333,6 +376,7 @@ export class Fighter {
     this.steer(dt, T.guardSpeed, 40);
     if (foe) this.turnTo(Math.atan2(foe.pos.x - this.pos.x, foe.pos.z - this.pos.z), 20, dt);
     if (this.tryDash(game)) return;
+    if (this.trySkill(foe, game)) return;
     if (this.tryAttack(foe, game)) return;
     this.tryJump(game);
   }
@@ -345,30 +389,35 @@ export class Fighter {
     return !(same && this.sameWall >= 1);
   }
 
+  resetAir() {
+    this.airJumps = 1; this.airDashes = this.cls.airDashes; this.airAtks = 0;
+    this.lastWallN = null; this.sameWall = 0; this.climbs = this.cls.wallClimbs;
+  }
+
   tryJump(game) {
     if (this.buf.jump <= 0) return false;
     if (this.grounded || this.coyote > 0) {
-      this.vel.y = T.jump; this.grounded = false; this.coyote = 0; this.jumpCut = false; this.jumpT = 0;
+      this.vel.y = T.jump * this.jmp; this.grounded = false; this.coyote = 0; this.jumpCut = false; this.jumpT = 0;
       game.sfx('jump');
     } else if (this.wallT > 0 && this.canWallJump()) {
       const [nx, nz] = this.wallN;
       const along = this.move.x * -nz + this.move.z * nx; // input along the wall
       this.vel.x = nx * T.wallJumpOut - nz * along * 4;
       this.vel.z = nz * T.wallJumpOut + nx * along * 4;
-      this.vel.y = T.wallJumpUp;
+      this.vel.y = T.wallJumpUp * this.jmp;
       this.yaw = Math.atan2(this.vel.x, this.vel.z);
       const same = this.lastWallN && nx * this.lastWallN[0] + nz * this.lastWallN[1] > 0.9;
       this.sameWall = same ? this.sameWall + 1 : 0;
       this.lastWallN = [nx, nz];
       this.wallT = 0; this.wallLock = 0.12; this.jumpCut = true; this.flipT = 0;
-      this.airJumps = 1; this.airDashes = 1; this.wallClimbUsed = false;
+      this.airJumps = 1; this.airDashes = this.cls.airDashes; this.climbs = this.cls.wallClimbs;
       game.sfx('jump2'); game.onWallJump?.(this);
     } else if (this.airJumps > 0) {
       this.airJumps--;
-      this.vel.y = T.doubleJump; this.jumpCut = true; this.flipT = 0;
+      this.vel.y = T.doubleJump * this.jmp; this.jumpCut = true; this.flipT = 0;
       const { x: mx, z: mz } = this.move;
       if (Math.hypot(mx, mz) > 0.2) {
-        const sp = Math.max(T.maxSpeed, Math.hypot(this.vel.x, this.vel.z) * 0.8);
+        const sp = Math.max(this.spdMax, Math.hypot(this.vel.x, this.vel.z) * 0.8);
         const l = Math.hypot(mx, mz);
         this.vel.x = (mx / l) * sp * Math.min(1, l); this.vel.z = (mz / l) * sp * Math.min(1, l);
       }
@@ -386,7 +435,8 @@ export class Fighter {
     const { x: mx, z: mz } = this.move;
     if (Math.hypot(mx, mz) > 0.2) this.yaw = Math.atan2(mx, mz);
     const d = this.dir;
-    this.vel.set(d.x * T.dashSpeed, 0, d.z * T.dashSpeed);
+    const sp = T.dashSpeed * (0.9 + 0.1 * this.cls.speed);
+    this.vel.set(d.x * sp, 0, d.z * sp);
     this.buf.dash = 0; this.dashCd = T.dashCooldown; this.flipT = -1;
     this.iframes = T.dodgeTime; // the start of a dash dodges attacks
     this.setState('dash');
@@ -395,7 +445,8 @@ export class Fighter {
   }
 
   sDash(dt, foe, game) {
-    if (this.buf.attack > 0) { this.startAttack('dashKick', foe, game); return; }
+    if (this.buf.attack > 0) { this.startAttack(this.cls.moves.dash, foe, game); return; }
+    if (this.trySkill(foe, game)) return;
     if (this.grounded && this.buf.jump > 0) {
       // dash-jump keeps extra momentum
       this.vel.x *= 0.62; this.vel.z *= 0.62;
@@ -430,7 +481,7 @@ export class Fighter {
       this.vel.set((dx / dh) * sp, vy, (dz / dh) * sp);
       this.yaw = Math.atan2(dx, dz);
       this.grounded = false; this.pos.y += 0.02; this.jumpCut = true; this.flipT = 0;
-      this.airJumps = 1; this.airDashes = 1;
+      this.airJumps = 1; this.airDashes = this.cls.airDashes;
       this.setState('move');
       game.onChase?.(this, 'jump');
       return true;
@@ -478,20 +529,93 @@ export class Fighter {
     if (k >= 1) {
       this.grounded = true;
       this.vel.set(-m.n[0] * 4, 0, -m.n[1] * 4);
-      this.airJumps = 1; this.airDashes = 1; this.airAtks = 0;
-      this.lastWallN = null; this.sameWall = 0; this.wallClimbUsed = false;
+      this.resetAir();
       this.landT = 0.06;
       this.setState('move');
     }
   }
 
+  // ---------- abilities ----------
+  trySkill(foe, game) {
+    for (let i = 0; i < 3; i++) {
+      const key = SLOTS[i];
+      if (this.buf[key] <= 0) continue;
+      const ab = this.abil[i];
+      if (!ab) continue;
+      if (i < 2 && this.cd[i] > 0) continue;
+      if (i === 2 && this.ult < 100) continue;
+      this.buf[key] = 0;
+      if (i < 2) this.cd[i] = ab.cd; else this.ult = 0;
+      this.startSkill(ab, foe, game);
+      return true;
+    }
+    return false;
+  }
+
+  startSkill(ab, foe, game) {
+    this.flipT = -1;
+    this.setState('skill');
+    this.skill = { ab, t: 0, grav: 1 };
+    ab.start(this, foe, game, this.skill);
+    game.onSkill?.(this, ab);
+  }
+
+  sSkill(dt, foe, game) {
+    const s = this.skill;
+    if (!s) { this.setState('move'); return; }
+    s.t += dt;
+    if (s.ab.update(this, foe, game, s, dt) && this.state === 'skill' && this.skill === s) this.setState('move');
+  }
+
+  // hit test with a sphere in front of the fighter, using a move's hit data
+  strikeSphere(foe, game, name, reach, h, r) {
+    const m = MOVES[name], d = this.dir;
+    if (!foe || !foe.hittable()) return null;
+    const hx = this.pos.x + d.x * reach, hy = this.pos.y + h, hz = this.pos.z + d.z * reach;
+    if (foe.hurtDist(hx, hy, hz) >= (r ?? m.r) + 0.42) return null;
+    if (foe.iframes > 0) { game.onDodge?.(foe, this); return 'dodge'; }
+    return game.onHit(this, foe, m, hx, hy, hz);
+  }
+
+  // a hit that already connected by the ability's own rule (area blasts, flurries, throws)
+  hitDirect(foe, game, name, force = false) {
+    const m = MOVES[name];
+    if (!foe || (!force && !foe.hittable())) return null;
+    if (!force && foe.iframes > 0) { game.onDodge?.(foe, this); return 'dodge'; }
+    return game.onHit(this, foe, m, foe.pos.x, foe.pos.y + 1.1, foe.pos.z);
+  }
+
+  // ---------- grabs ----------
+  grabbedAt(x, y, z, yaw, dur = 0.9) {
+    this.setState('grabbed');
+    this.grab = { x, y, z, t: dur };
+    this.yaw = yaw + Math.PI / 2;
+    this.vel.set(0, 0, 0);
+    this.grounded = false; this.flipT = -1;
+  }
+  holdAt(x, y, z, yaw) {
+    if (this.puppetMode || !this.grab) return;
+    this.grab.x = x; this.grab.y = y; this.grab.z = z;
+    this.yaw = yaw + Math.PI / 2;
+  }
+  sGrabbed(dt) {
+    const g = this.grab;
+    if (!g) { this.setState('move'); return; }
+    const k = damp(25, dt);
+    this.pos.x += (g.x - this.pos.x) * k; this.pos.y += (g.y - this.pos.y) * k; this.pos.z += (g.z - this.pos.z) * k;
+    this.shadow.position.set(this.pos.x, 0.015, this.pos.z);
+    if ((g.t -= dt) <= 0) { this.setState('move'); this.vel.set(0, -2, 0); }
+  }
+
+  // ---------- basic attacks ----------
   tryAttack(foe, game) {
     if (this.buf.attack <= 0) return false;
+    const mv = this.cls.moves;
     let name;
-    if (this.state === 'dash') name = 'dashKick';
-    else if (!this.grounded) name = this.airAtks < 2 ? 'airKick' : 'airSlam';
+    if (this.state === 'dash') name = mv.dash;
+    else if (!this.grounded) name = mv.air[Math.min(this.airAtks, mv.air.length - 1)];
     else if (this.state === 'attack' && this.atk) name = this.atk.m.next;
-    else name = 'jab';
+    else name = mv.ground;
     if (!name) return false;
     this.startAttack(name, foe, game);
     return true;
@@ -504,16 +628,17 @@ export class Fighter {
     this.flipT = -1;
     const prev = this.state === 'attack' ? this.atk : null;
     this.setState('attack');
-    this.atk = { m, name, t: 0, ph: 0, hit: false, dodged: false, mirror: name === 'airKick' && this.airAtks % 2 === 0 };
+    this.atk = { m, name, t: 0, ph: 0, hit: false, dodged: false, mirror: m.air && !m.slam && !m.blade && this.airAtks % 2 === 0 };
     // aim assist: turn toward the foe and lunge to striking distance
-    let lunge = name === 'dashKick' ? m.lunge * 0.8 : m.lunge * 0.35;
+    const isDash = name === this.cls.moves.dash;
+    let lunge = isDash ? m.lunge * 0.8 : m.lunge * 0.35;
     if (foe && foe.hittable()) {
       const dx = foe.pos.x - this.pos.x, dz = foe.pos.z - this.pos.z, dy = foe.pos.y - this.pos.y;
       const d = Math.hypot(dx, dz);
-      const range = name === 'dashKick' ? 7 : 4.5;
+      const range = isDash ? 7 : 4.5;
       if (d < range && Math.abs(dy) < 3.2) {
         this.yaw = Math.atan2(dx, dz);
-        lunge = clamp((d - 1.1) / (m.t[0] + m.t[1]), 0, m.lunge);
+        lunge = clamp((d - m.reach + 0.1) / (m.t[0] + m.t[1]), 0, m.lunge);
         if (m.air && !m.slam) this.vel.y = clamp(dy * 4, -3, 6);
       }
     }
@@ -552,9 +677,11 @@ export class Fighter {
       }
     }
     if (ph >= 1) {
-      if (a.hit && (this.tryChase(foe, game) || this.tryJump(game) || this.tryDash(game))) return;
+      if (a.hit && (this.tryChase(foe, game) || this.trySkill(foe, game) || this.tryJump(game) || this.tryDash(game))) return;
+      if (ph >= 2 && this.trySkill(foe, game)) return;
       if ((ph === 2 || a.hit) && this.buf.attack > 0) {
-        const name = this.grounded ? m.next : (this.airAtks < 2 ? 'airKick' : this.airAtks < 3 ? 'airSlam' : null);
+        const air = this.cls.moves.air;
+        const name = this.grounded ? m.next : (this.airAtks < air.length ? air[this.airAtks] : null);
         if (name) { this.startAttack(name, foe, game); return; }
       }
     }
@@ -569,21 +696,34 @@ export class Fighter {
 
   // Decide what an incoming hit does: 'parry', 'block' or 'hit'. dmg is already scaled.
   receive(m, dx, dz, dmg, canKO) {
+    this.brokeGuard = false;
     const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
     const facing = fx * -dx + fz * -dz > 0.15;
-    if ((this.state === 'guard' || this.state === 'blockstun') && facing) {
-      if (this.guardT < T.parryWindow) return 'parry';
-      this.setState('blockstun');
-      this.blockstun = m.launch ? 0.32 : 0.2;
-      const push = m.launch ? 7 : 3.5;
-      this.vel.x = dx * push; this.vel.z = dz * push;
-      this.hp = Math.max(1, this.hp - dmg * 0.12);
-      return 'block';
+    if ((this.state === 'guard' || this.state === 'blockstun') && facing && !m.unblockable) {
+      if (this.guardT < this.cls.parry) return 'parry';
+      if (!m.guardBreak) {
+        this.setState('blockstun');
+        this.blockstun = m.launch ? 0.32 : 0.2;
+        const push = m.launch ? 7 : 3.5;
+        this.vel.x = dx * push; this.vel.z = dz * push;
+        this.hp = Math.max(1, this.hp - dmg * 0.12 * this.cls.chip);
+        this.gainUlt(dmg * 0.25);
+        return 'block';
+      }
+      this.brokeGuard = true;
+    }
+    // armor (Whirlwind): light hits hurt less and don't interrupt
+    if (this.armor && !m.launch && !m.grab) {
+      this.hp = Math.max(canKO ? 0 : 1, this.hp - dmg * 0.5);
+      this.flash = 0.06;
+      if (this.hp <= 0) { this.ko = true; this.setState('move'); this.takeHit({ ...m, launch: true, kb: [10, 9] }, dx, dz); }
+      return 'hit';
     }
     this.hp -= dmg;
     if (this.hp <= 0) {
       if (canKO) { this.hp = 0; this.ko = true; } else this.hp = 1;
     }
+    this.gainUlt(dmg * 0.6);
     this.comboHits++;
     this.lastHitT = 0;
     this.takeHit(this.ko ? { ...m, launch: true, slam: false, kb: [Math.max(m.kb[0], 10), Math.max(m.kb[1], 9)] } : m, dx, dz);
@@ -600,10 +740,10 @@ export class Fighter {
 
   takeHit(m, dx, dz) {
     this.yaw = Math.atan2(-dx, -dz);
-    const air = !this.grounded || this.state === 'launched';
+    const air = !this.grounded || this.state === 'launched' || this.state === 'grabbed';
     this.vel.x = dx * m.kb[0]; this.vel.z = dz * m.kb[0];
     this.flash = 0.1; this.flipT = -1; this.chaseT = 0;
-    if (m.launch || air) {
+    if (m.launch || (air && !m.light)) {
       // long juggles get weaker so they end on their own
       const decay = Math.max(0.55, 1 - 0.035 * Math.max(0, this.comboHits - 3));
       const up = m.kb[1] !== 0 ? m.kb[1] : Math.max(this.vel.y, 4.5);
@@ -617,12 +757,14 @@ export class Fighter {
     } else {
       this.setState('hitstun');
       this.hitstun = m.stun || 0.3;
+      if (air) this.vel.y = Math.max(this.vel.y, 1.5);
     }
   }
 
   physics(dt, world, game) {
     let g = T.gravity;
     if (this.state === 'dash' || this.state === 'chase') g = 0;
+    else if (this.state === 'skill') g *= this.skill ? this.skill.grav : 1;
     else if (this.state === 'attack' && !this.grounded) g *= this.atk && this.atk.ph <= 1 ? 0.2 : 0.55;
     else if (this.state === 'launched' || this.state === 'hitstun') g *= 0.8 + Math.min(0.6, 0.035 * this.comboHits);
     else if (this.vel.y < 0) g *= T.fallMult;
@@ -630,7 +772,7 @@ export class Fighter {
     if (this.state === 'move' && !this.jumpHeld && !this.jumpCut && this.jumpT > 0.12 && this.vel.y > 3) {
       this.vel.y *= 0.62; this.jumpCut = true;
     }
-    if (!this.grounded) this.vel.y = Math.max(this.vel.y - g * dt, -T.maxFall);
+    if (!this.grounded) this.vel.y = Math.max(this.vel.y - g * dt, -T.maxFall - (this.state === 'skill' ? 10 : 0));
 
     const prevY = this.pos.y;
     this.pos.x += this.vel.x * dt; this.pos.z += this.vel.z * dt;
@@ -680,6 +822,13 @@ export class Fighter {
 
   land(game) {
     const vy = this.vel.y;
+    if (this.state === 'skill' && this.skill) {
+      this.grounded = true; this.vel.y = 0;
+      this.resetAir();
+      if (this.flipT >= 0) { this.flipT = -1; this.cur[I.pitch] = wrap(this.cur[I.pitch]); }
+      this.skill.ab.land?.(this, game, this.skill);
+      return;
+    }
     if (this.state === 'launched') {
       if (this.slammed && vy < -12 && this.bounces < 1) {
         this.bounces++; this.vel.y = 8; this.tumbleV = 7;
@@ -699,8 +848,7 @@ export class Fighter {
       game.sfx('land', Math.min(1, -vy / 25));
     }
     if (this.flipT >= 0) { this.flipT = -1; this.cur[I.pitch] = wrap(this.cur[I.pitch]); }
-    this.airJumps = 1; this.airDashes = 1; this.airAtks = 0;
-    this.lastWallN = null; this.sameWall = 0; this.wallClimbUsed = false;
+    this.resetAir();
   }
 
   // ---------- animation ----------
@@ -708,16 +856,17 @@ export class Fighter {
     const tgt = this.tgt, cur = this.cur;
     let rate = 14, drivePitch = null, driveSpin = null;
     const st = this.state;
+    this.trailOn = false;
 
     if (st === 'move') {
       if (this.grounded) {
         const sp = Math.hypot(this.vel.x, this.vel.z);
-        const s = clamp(sp / T.maxSpeed, 0, 1);
+        const s = clamp(sp / this.spdMax, 0, 1);
         if (s > 0.06) {
           this.runP += dt * (4 + sp * 1.25);
           this.runPose(this.runP, s, tgt);
         } else {
-          tgt.set(P.guard);
+          tgt.set(this.idle);
           const b = Math.sin(this.time * 2.4);
           tgt[I.bodyY] += b * 0.012; tgt[I.torsoX] += b * 0.02;
         }
@@ -754,13 +903,21 @@ export class Fighter {
       const [s, act, rec] = m.t;
       if (a.ph === 0) { tgt.set(m.wind); rate = 30; }
       else if (a.ph === 1 || a.t < s + act + rec * 0.35) { tgt.set(m.strike); rate = 48; }
-      else { tgt.set(this.grounded ? P.guard : P.fall); rate = 11; }
+      else { tgt.set(this.grounded ? this.idle : P.fall); rate = 11; }
       if (a.mirror) tgt.set(mirror(tgt));
       if (m.spin && a.ph <= 1) {
         const k = clamp(a.t / (s + act * 0.5), 0, 1);
         driveSpin = ease(k) * (Math.PI / 2 - TAU);
       }
-    } else if (st === 'hitstun') { tgt.set(this.parried ? P.stagger : P.hit); rate = 35; }
+      this.trailOn = !!m.blade && (a.ph === 1 || (a.ph === 0 && a.t > s * 0.5) || (a.ph === 2 && a.t < s + act + 0.04));
+    } else if (st === 'skill' && this.skill) {
+      const r = this.skill.ab.pose(this, this.skill);
+      tgt.set(r.p); rate = r.rate || 20;
+      if (r.pitch !== undefined) drivePitch = r.pitch;
+      if (r.spin !== undefined) driveSpin = r.spin;
+      this.trailOn = !!this.skill.trail && !!this.bladeTip;
+    } else if (st === 'grabbed') { tgt.set(P.held); rate = 18; }
+    else if (st === 'hitstun') { tgt.set(this.parried ? P.stagger : P.hit); rate = 35; }
     else if (st === 'launched') { tgt.set(P.launched); drivePitch = this.tumble; rate = 14; }
     else if (st === 'down') { tgt.set(P.down); rate = this.st < 0.1 ? 20 : 10; }
     else if (st === 'getup') { tgt.set(P.land); rate = 12; }
@@ -775,7 +932,7 @@ export class Fighter {
   }
 
   runPose(p, s, out) {
-    out.set(P.guard);
+    out.set(this.idle);
     const sinp = Math.sin(p), cosp = Math.cos(p);
     const mix = (key, v) => { out[I[key]] += (v - out[I[key]]) * Math.min(1, s * 1.6); };
     mix('bodyY', 0.93 - 0.08 * s + 0.08 * s * Math.abs(sinp));
@@ -810,10 +967,17 @@ export class Fighter {
     }
     const f = this.flash > 0 ? 0.6 : 0;
     this.mat.emissive.setRGB(f, f, f);
-    if ((this.state === 'dash' || this.state === 'chase') && (this.ghostT -= dt) <= 0) {
-      this.ghostT = this.state === 'chase' ? 0.025 : 0.035;
+    const ghosting = this.state === 'dash' || this.state === 'chase' || (this.state === 'skill' && this.skill && this.skill.ghost) || this.ghostNet;
+    if (ghosting && (this.ghostT -= dt) <= 0) {
+      this.ghostT = this.state === 'dash' ? 0.035 : 0.025;
       this.root.updateMatrixWorld(true);
       this.onGhost?.(this);
+    }
+    if (this.trail && this.bladeTip) {
+      if (this.trailOn) {
+        this.root.updateMatrixWorld(true);
+        this.trail.push(this.bladeBase.getWorldPosition(_a), this.bladeTip.getWorldPosition(_b));
+      } else this.trail.cut();
     }
   }
 
@@ -825,11 +989,15 @@ export class Fighter {
       p: [r(this.pos.x), r(this.pos.y), r(this.pos.z)], v: [r(this.vel.x), r(this.vel.y), r(this.vel.z)],
       y: r(this.yaw), st: this.state, g: this.grounded ? 1 : 0, c: Array.from(this.cur, r),
       hp: r(this.hp), ko: this.ko ? 1 : 0, i: this.iframes > 0 ? 1 : 0, f: this.flash > 0 ? 1 : 0, ch: this.comboHits,
+      iv: this.invuln > 0 ? 1 : 0, tr: this.trailOn ? 1 : 0,
+      gh: this.state === 'skill' && this.skill && this.skill.ghost ? 1 : 0,
+      at: this.state === 'attack' && this.atk ? this.atk.ph : -1,
     };
   }
 
   // Drive this fighter from the other player's snapshots instead of simulating it.
   puppet(sm, dt, world) {
+    this.puppetMode = true;
     this.time += dt;
     if (sm) {
       const { a, b, k, ex } = sm;
@@ -841,6 +1009,9 @@ export class Fighter {
       if (s.st !== this.state) { this.state = s.st; this.st = 0; } else this.st += dt;
       this.grounded = !!s.g; this.hp = b.hp; this.ko = !!b.ko;
       this.iframes = s.i ? 1 : 0; this.flash = s.f ? 0.05 : 0; this.comboHits = s.ch || 0;
+      this.invuln = s.iv ? 1 : 0; this.trailOn = !!s.tr; this.ghostNet = !!s.gh;
+      // a minimal attack record, so "is this attack active?" checks (grab, AI) still work
+      this.atk = s.st === 'attack' && s.at >= 0 ? { ph: s.at, puppet: true } : null;
       for (let i = 0; i < this.cur.length; i++) {
         this.cur[i] = i === I.pitch || i === I.spin ? a.c[i] + wrap(b.c[i] - a.c[i]) * k : L(a.c[i], b.c[i]);
       }
@@ -852,7 +1023,9 @@ export class Fighter {
     this.shadow.position.set(this.pos.x, gy + 0.015, this.pos.z);
     this.shadow.scale.setScalar(sc);
     this.shadow.material.opacity = 0.42 * sc;
+    const on = this.trailOn;
     this.applyPose(dt);
+    this.trailOn = on;
   }
 
   setColor(hex) {
@@ -863,9 +1036,13 @@ export class Fighter {
     this.pos.set(x, 0, z); this.vel.set(0, 0, 0); this.yaw = yaw;
     this.grounded = true; this.setState('move');
     this.hp = this.maxHp; this.ko = false; this.comboHits = 0;
-    this.chaseT = 0; this.iframes = 0; this.mantle = null; this.flipT = -1;
-    this.lastWallN = null; this.sameWall = 0; this.wallClimbUsed = false;
-    this.buf.jump = this.buf.attack = this.buf.dash = 0;
-    this.cur.set(P.guard);
+    this.chaseT = 0; this.iframes = 0; this.invuln = 0; this.armor = false; this.mantle = null; this.flipT = -1;
+    this.cd = [0, 0];
+    this.resetAir();
+    for (const k in this.buf) this.buf[k] = 0;
+    this.cur.set(this.idle);
+    if (this.trail) this.trail.cut();
   }
 }
+
+const _a = new THREE.Vector3(), _b = new THREE.Vector3();
