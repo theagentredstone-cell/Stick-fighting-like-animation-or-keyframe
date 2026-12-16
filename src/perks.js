@@ -65,6 +65,17 @@ export class Perks {
       if (left > 0) c.later(0.06, () => this.ricochet(att, target, x, y, z, left - 1));
     }
     if (ex && ex.src) return; // hits made by perks don't set off more perks
+    // Radiant Blade: every fourth hit sends a wave of light
+    if (this.has(att, 'k_radiant') && !att.puppetMode && (att.radN = (att.radN || 0) + 1) % 4 === 0) this.wave(att);
+    // Burning Light: the air slam leaves a ring of holy fire
+    if (this.has(att, 'k_ring') && m.slam && m.air && !att.puppetMode) {
+      c.spawn(att, { k: 'zone', look: 'light', x: target.pos.x, y: Math.max(0, target.pos.y - 1), z: target.pos.z, r: 2.3, life: 3, tick: 0.5, mv: 'lightBurn', delay: 0.15 });
+    }
+    // Champion (duel): a launch refreshes your skills, once every 3 seconds
+    if (this.has(att, 'k_champion') && m.launch && !att.puppetMode && (att.champT || 0) < c.now() && !c.waves()) {
+      att.champT = c.now() + 3;
+      this.refresh(att);
+    }
     // Sky Step: air hits give your jumps and air dashes back
     if (this.has(att, 'n_sky') && !att.grounded && !att.puppetMode) {
       att.airJumps = Math.max(att.airJumps, 2);
@@ -113,6 +124,26 @@ export class Perks {
         });
       }
     }
+    // Smite: the ground launcher calls down a pillar of light
+    if (basicGround && m.launch && this.has(f, 'k_smite')) {
+      c.later(m.t[0] + 0.05, () => {
+        if (f.ko || f.state !== 'attack') return;
+        const d = f.dir, k = f.scale, R = (m.reach || 1.4) * k + 0.2;
+        c.spawn(f, { k: 'pillar', look: 'light', x: f.pos.x + d.x * R, y: f.pos.y, z: f.pos.z + d.z * R, r: 2.4, life: 0.6, mv: 'smite' });
+        c.cam.addTrauma(0.3);
+      });
+    }
+    // Ground Breaker: the dash attack splits the ground ahead
+    if (name === f.cls.moves.dash && this.has(f, 'k_breaker')) {
+      c.later(m.t[0], () => {
+        if (f.ko) return;
+        const d = f.dir;
+        c.spawn(f, { k: 'line', look: 'rock', x: f.pos.x + d.x * 0.6, y: f.pos.y, z: f.pos.z + d.z * 0.6, dx: d.x, dz: d.z, n: 6, gap: 1.5, dt: 0.06, r: 1.3, mv: 'breakSpike' });
+        c.cam.addTrauma(0.3);
+      });
+    }
+    // Avatar: every other swing sends a wave of light
+    if (f.avatarT > 0 && this.has(f, 'k_avatar') && (f.avN = (f.avN || 0) + 1) % 2 === 0) c.later(m.t[0], () => { if (!f.ko) this.wave(f); });
     // Flame Uppercut: the ground launcher erupts into a fire pillar
     if (basicGround && m.launch && this.has(f, 'b_pillar')) {
       c.later(m.t[0] + 0.05, () => {
@@ -155,8 +186,12 @@ export class Perks {
       if (this.has(f, 'n_assassin')) f.assassinT = 1.5;
     } else if (name === 'smoke' && this.has(f, 'n_vanish')) {
       f.hidden = Math.max(f.hidden, 2); f.ambushT = 2.2;
-    } else if (name === 'ult' && this.has(f, 'n_dance')) {
-      this.dance(f, data.foe);
+    } else if (name === 'ult') {
+      if (this.has(f, 'n_dance')) this.dance(f, data.foe);
+      // Rallying Cry: the Ultimate shouts a free War Cry
+      if (this.has(f, 'k_rally')) { f.buffT = Math.max(f.buffT, 5); c.cry(f); this.rally(f); }
+      // Avatar: a giant knight of light for 8 seconds (after the Ultimate's own moment)
+      if (this.has(f, 'k_avatar')) { f.avatarT = 9.5; f.applyScale(); c.callout('Avatar!', '#f2b705', true); }
     } else if (name === 'kunaiThrow' && this.has(f, 'n_rain') && data.foe && !data.foe.ko) {
       // Blade Rain: eight more kunai fall from the sky around the target
       const t = data.foe;
@@ -173,6 +208,10 @@ export class Perks {
     } else if (name === 'grappleLand' && this.has(f, 'n_hook')) {
       c.spawn(f, { k: 'ring', look: 'wind', x: f.pos.x, y: f.pos.y, z: f.pos.z, r0: 0.3, R: 3.4, life: 0.3, mv: 'grapShock' });
       c.cam.addTrauma(0.3);
+    } else if (name === 'judgLand' && this.has(f, 'k_ring')) {
+      c.spawn(f, { k: 'zone', look: 'light', x: data.x, y: data.y, z: data.z, r: Math.min(5, data.R * 0.85), life: 4, tick: 0.5, mv: 'lightBurn' });
+    } else if (name === 'cry' && this.has(f, 'k_rally')) {
+      this.rally(f);
     } else if (name === 'quake') {
       c.spawn(f, { k: 'ring', look: 'rock', x: f.pos.x, y: f.pos.y, z: f.pos.z, r0: 0.4, R: 3.2, life: 0.22, mv: 'quakeStep', hy: 1.2 });
       c.fx.shock(f.pos.x, f.pos.y, f.pos.z, 3, false);
@@ -184,12 +223,53 @@ export class Perks {
   // ---------- defense ----------
   blocked(def, att, dmg) {
     if (!def.perks || !def.perks.size) return;
+    // Retribution: blocked damage goes into the sword
+    if (this.has(def, 'k_retrib')) def.stored = Math.min(30, (def.stored || 0) + dmg);
     // Counterpunch: blocking punches right back
     if (this.has(def, 'b_counter') && def.counterCd <= 0 && att && !att.ko) {
       def.counterCd = 0.7; def.counterT = 0.05; def.counterFoe = att; def.counterMove = 'counterPunch';
     }
   }
-  parried() {}
+  parried(def, att) {
+    if (!def.perks || !def.perks.size || def.puppetMode) return;
+    const c = this.c;
+    // Mirror Shield: a beam of light straight back at them
+    if (this.has(def, 'k_mirror') && att) {
+      const dx = att.pos.x - def.pos.x, dz = att.pos.z - def.pos.z, l = Math.hypot(dx, dz) || 1;
+      c.spawn(def, { k: 'proj', look: 'beam', x: def.pos.x + (dx / l) * 0.6, y: def.pos.y + 1.3 * def.scale, z: def.pos.z + (dz / l) * 0.6, dx: dx / l, dz: dz / l, vy: (att.pos.y - def.pos.y) * 1.5, sp: 28, range: 15, r: 0.7, pierce: true, mv: 'mirrorBeam' });
+      c.sfx('light', 1);
+    }
+    // Aegis: a launching shockwave and fresh skills
+    if (this.has(def, 'k_aegis')) {
+      c.spawn(def, { k: 'ring', look: 'gold', x: def.pos.x, y: def.pos.y, z: def.pos.z, r0: 0.3, R: 4.6, life: 0.3, mv: 'aegisWave' });
+      this.refresh(def);
+      c.callout('Aegis!', '#f2b705');
+    }
+  }
+
+  // Champion and Aegis: Skill 1 and Skill 2 ready again
+  refresh(f) {
+    const c = this.c;
+    f.cd[0] = f.cd[1] = 0;
+    f.ult = Math.min(100, f.ult + 10);
+    c.fx.ring(f.pos.x, f.pos.y + 1.2 * f.scale, f.pos.z, 1.8, COL.gold);
+    c.sfx('light', 0.6);
+  }
+
+  // a flying wave of light along f's facing (Radiant Blade, Avatar)
+  wave(f) {
+    const d = f.dir, k = f.scale;
+    this.c.spawn(f, { k: 'proj', look: 'wave', x: f.pos.x + d.x * 0.8 * k, y: f.pos.y + 1.1 * k, z: f.pos.z + d.z * 0.8 * k, dx: d.x, dz: d.z, sp: 24, range: 12, r: 0.95, pierce: true, mv: 'lightWave' });
+    this.c.sfx('light', 0.5);
+  }
+
+  // Rallying Cry: heal and blast everyone near away
+  rally(f) {
+    const c = this.c;
+    f.hp = Math.min(f.maxHp, f.hp + f.maxHp * 0.15);
+    c.spawn(f, { k: 'ring', look: 'gold', x: f.pos.x, y: f.pos.y, z: f.pos.z, r0: 0.3, R: 4.2, life: 0.28, mv: 'rallyBlast' });
+    c.fx.puff(f.pos.x, f.pos.y + 1, f.pos.z, 1.2, 4, COL.gold, 0.7);
+  }
 
   // ---------- movement ----------
   land(f, vy) {
@@ -243,6 +323,17 @@ export class Perks {
     const c = this.c;
     if (f.bowlT > 0 && f.state === 'launched') this.bowl(f);
     if (!f.perks.size) return;
+    // Fortress: a dome while guarding
+    f.domeOn = this.has(f, 'k_fortress') && (f.state === 'guard' || f.state === 'blockstun');
+    // Momentum: a second of full-speed running charges the next attack
+    if (this.has(f, 'k_moment')) {
+      const sp = Math.hypot(f.vel.x, f.vel.z);
+      if (f.grounded && f.state === 'move' && sp > f.spdMax * 0.85) f.runT = (f.runT || 0) + dt;
+      else if (f.state !== 'attack') f.runT = 0;
+      if (f.runT >= 1 && !f.charged) { f.charged = true; c.sfx('light', 0.4); c.fx.ring(f.pos.x, f.pos.y + 1, f.pos.z, 1.4, COL.gold); }
+      if (f.charged && f.state === 'move' && sp < 2) f.chargedIdle = (f.chargedIdle || 0) + dt; else f.chargedIdle = 0;
+      if (f.chargedIdle > 3) f.charged = false;
+    }
     // Wind Dash: when the dash ends, leave a cutting wind trail along its path
     if (f.dashFrom && f.state !== 'dash') {
       const a = f.dashFrom;
@@ -317,6 +408,7 @@ export class Perks {
   // a K.O. happened (waves): Death Mark jumps on
   ko(victim, killer) {
     const c = this.c;
+    if (killer && this.has(killer, 'k_champion')) { this.refresh(killer); c.callout('Champion!', '#f2b705'); }
     if (!killer || !this.has(killer, 'n_mark') || victim.markT <= 0) return;
     let best = null, bd = 14;
     for (const t of c.foes(killer)) {

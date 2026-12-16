@@ -311,6 +311,7 @@ export class Fighter {
     if (this.mods.execute && target && target.hp < target.maxHp * 0.3) k += 0.25;
     if (this.mods.momentum && target) k += Math.min(0.2, 0.04 * target.comboHits);
     if (target && target.markT > 0) k += 0.3;
+    if (this.avatarT > 0) k += 0.3; // Avatar (tree)
     // Assassin (tree): hits on their back or side, and the first hit after Shadow Step
     if (target && this.perks.has('n_assassin')) {
       const fx = Math.sin(target.yaw), fz = Math.cos(target.yaw);
@@ -804,8 +805,16 @@ export class Fighter {
       if (m.slam) this.vel.y = 2;
       else if (!prev) this.vel.y = Math.max(this.vel.y, 1.5);
     }
-    // Unstoppable: the dash attack plows on through everyone in its way
+    // Unstoppable / Piercing Charge (tree): the dash attack plows on through everyone in its way
     if (isDash && this.perks.has('b_unstop')) { this.atk.pierce = true; this.lunge = Math.max(this.lunge, m.lunge * 0.8) * 1.25; this.atk.ex = { kb: [20, 4], ln: 1 }; }
+    if (isDash && this.perks.has('k_pierce')) { this.atk.pierce = true; this.lunge = Math.max(this.lunge, m.lunge * 0.8) * 1.4; }
+    if (isDash && this.perks.has('k_cavalry')) this.atk.steer = true;
+    // Momentum (tree): a charged attack always launches
+    if (this.charged && !m.air) {
+      this.charged = false; this.runT = 0;
+      this.atk.ex = { ...(this.atk.ex || {}), kb: [6, 12.5], ln: 1, mul: 1.2 };
+      game.callout?.('Momentum!', this);
+    }
     game.sfx('swing', m.launch ? 1 : 0.6);
     game.perks?.attack(this, name, m);
   }
@@ -818,6 +827,7 @@ export class Fighter {
     a.ph = ph;
     const d = this.dir;
     const pierce = a.pierce && ph === 2 && a.t < s + act + rec * 0.45;
+    if (a.steer && ph <= 1 && Math.hypot(this.move.x, this.move.z) > 0.2) this.turnTo(Math.atan2(this.move.x, this.move.z), 6, dt);
     if (ph <= 1 || pierce) {
       this.vel.x = d.x * this.lunge; this.vel.z = d.z * this.lunge;
     } else this.friction(dt, this.grounded ? 14 : 3);
@@ -885,13 +895,15 @@ export class Fighter {
     }
     dmg *= 1 - this.mods.def;
     const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
-    const facing = fx * -dx + fz * -dz > 0.15;
-    if ((this.state === 'guard' || this.state === 'blockstun') && facing && !m.unblockable) {
+    // Fortress (tree): the dome blocks from every side. Unbreakable (tree): guard breaks bounce off.
+    const facing = fx * -dx + fz * -dz > 0.15 || this.domeOn;
+    const unbreak = this.perks.has('k_unbreak');
+    if ((this.state === 'guard' || this.state === 'blockstun') && facing && (!m.unblockable || (unbreak && !m.grab))) {
       if (this.guardT < this.cls.parry + this.mods.parry) return 'parry';
       // wave Shield enemies: blocking wears the shield down until it breaks
       const shieldHolds = !this.shieldMax || (this.shield -= dmg * 1.2) > 0;
       if (!shieldHolds) { this.shield = 0; this.shieldRegenT = 3; }
-      if (!m.guardBreak && shieldHolds) {
+      if ((!m.guardBreak || unbreak) && shieldHolds) {
         this.setState('blockstun');
         this.blockstun = m.launch ? 0.32 : 0.2;
         const push = m.launch ? 7 : 3.5;
@@ -1220,9 +1232,11 @@ export class Fighter {
     else this.mat.emissive.setRGB(f, f, f);
     // outline: gold pulse for War Cry, bright for an attack windup, ink otherwise
     if (this.tellT > 0) this.inkMat.color.copy(TELL_C);
+    else if (this.charged) this.inkMat.color.copy(INK_C).lerp(GOLD_C, 0.8 + 0.2 * Math.sin(this.time * 20));
     else if (this.buffT > 0) this.inkMat.color.copy(INK_C).lerp(GOLD_C, 0.65 + 0.35 * Math.sin(this.time * 9));
     else this.inkMat.color.copy(INK_C);
     this.looks.update(dt);
+    if (this.shieldMesh) this.shieldMesh.visible = !this.shieldOut;
     const fade = this.hidden > 0 ? (this.local ? 0.35 : 0.08) : 1;
     if (fade !== this.fadeA) this.setFade(fade);
     if (this.ropeTo) {
@@ -1264,6 +1278,7 @@ export class Fighter {
       rp: this.ropeTo ? [r(this.ropeTo.x), r(this.ropeTo.y), r(this.ropeTo.z)] : 0,
       bn: this.burnT > 0 ? 1 : 0, sn: this.stunT > 0 ? 1 : 0, mk: this.markT > 0 ? 1 : 0, av: this.avatarT > 0 ? 1 : 0,
       pu: this.phoenixUsed ? 1 : 0, dm: this.domeOn ? 1 : 0, sk: r(this.stretchK),
+      so: this.shieldOut ? 1 : 0, sd: Math.round(this.stored || 0), cg: this.charged ? 1 : 0,
     };
   }
 
@@ -1285,6 +1300,7 @@ export class Fighter {
       this.hidden = s.hd ? 1 : 0; this.buffT = s.bf ? 1 : 0; this.safeT = s.sf ? 1 : 0; this.tellT = s.tl ? 1 : 0;
       this.burnT = s.bn ? 1 : 0; this.stunT = s.sn ? 1 : 0; this.markT = s.mk ? 1 : 0; this.phoenixUsed = !!s.pu; this.domeOn = !!s.dm;
       this.stretchK = Math.min(3, Math.max(1, +s.sk || 1));
+      this.shieldOut = !!s.so; this.stored = Math.min(30, Math.max(0, +s.sd || 0)); this.charged = !!s.cg;
       if (!!s.av !== this.avatarT > 0) { this.avatarT = s.av ? 99 : 0; this.applyScale(); }
       if (Array.isArray(s.rp) && s.rp.length === 3) this.ropeTo = (this._rp || (this._rp = new THREE.Vector3())).set(+s.rp[0] || 0, +s.rp[1] || 0, +s.rp[2] || 0);
       else this.ropeTo = null;
@@ -1320,6 +1336,7 @@ export class Fighter {
     this.safeT = 0; this.tellT = 0;
     this.burnT = this.stunT = this.markT = this.blindT = this.boomT = this.bowlT = 0; this.boomBy = this.bowlBy = null;
     this.phoenixUsed = false; this.risen = false; this.counterMove = null; this.stretchK = 1; this.domeOn = false;
+    this.stored = 0; this.charged = false; this.runT = 0; this.lance2 = false; this.shieldOut = false;
     if (this.avatarT > 0) { this.avatarT = 0; this.applyScale(); }
     this.resetAir();
     for (const k in this.buf) this.buf[k] = 0;

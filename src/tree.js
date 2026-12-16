@@ -24,7 +24,7 @@ export const CAPS = { dmg: 0.25, hp: 0.25, def: 0.2, spd: 0.15, cdr: 0.3, ult: 0
 const LEVEL_DMG = 0.006, LEVEL_HP = 0.006; // per level above 1
 
 // Classes whose new tree is finished. The others show their tree but can't buy yet.
-export const READY = new Set(['brawler', 'ninja']);
+export const READY = new Set(['brawler', 'ninja', 'knight']);
 
 // Skills every class can put in Skill 1 / Skill 2 from the start: its two defaults plus two more.
 export const EXTRA_ACTIVES = { brawler: ['charge', 'suplex'], ninja: ['smoke', 'grapple'], knight: ['cry', 'lance'] };
@@ -142,7 +142,7 @@ export const TREES = {
         desc: 'The launcher at the end of your ground combo calls a pillar of light down on the target, launching everyone around it higher.' },
       { id: 'k_holy', name: 'Holy Whirlwind', tier: 3, choice: true, uses: 'whirl', what: 'Whirlwind drags enemies in and hits everyone around.',
         desc: 'Whirlwind becomes a tornado of light: it pulls enemies within 5 meters in and hits everyone around you.' },
-      { id: 'k_rally', name: 'Rallying Cry', tier: 4, what: 'War Cry heals and blasts enemies away; your Ultimate shouts one free.',
+      { id: 'k_rally', name: 'Rallying Cry', tier: 4, uses: 'cry', what: 'War Cry heals and blasts enemies away; your Ultimate shouts one free.',
         desc: 'War Cry also heals you 15% and blasts nearby enemies away. Using your Ultimate triggers a free War Cry.' },
       { id: 'k_avatar', name: 'Avatar', tier: 5, what: 'Your Ultimate turns you into a giant knight of light for 8 seconds.',
         desc: 'After your Ultimate you become a giant glowing knight for 8 seconds: 45% bigger, 30% more damage, light hits can\'t stop you, and every other swing sends a wave of light.' },
@@ -152,7 +152,7 @@ export const TREES = {
         desc: 'Your dash attack and Lance Charge travel 40% farther and pierce through every enemy in their path.' },
       { id: 'k_moment', name: 'Momentum', tier: 2, what: 'Sprint for 1 second to make your next attack a guaranteed launch.',
         desc: 'Run at full speed for a second and you glow gold: your next attack launches whatever it hits, with 20% more damage.' },
-      { id: 'k_cavalry', name: 'Cavalry', tier: 3, choice: true, what: 'Steer your dash attack and Lance Charge; Lance Charge works twice.',
+      { id: 'k_cavalry', name: 'Cavalry', tier: 3, choice: true, uses: 'lance', what: 'Steer your dash attack and Lance Charge; Lance Charge works twice.',
         desc: 'You can steer your dash attack and Lance Charge with the stick, and Lance Charge can be used twice before it needs to recharge.' },
       { id: 'k_wall', name: 'Shield Wall', tier: 3, choice: true, uses: 'bash', what: 'Shield Bash drags enemies with you into walls.',
         desc: 'Shield Bash travels farther and pins whoever it hits to your shield, driving them along until they slam into a wall.' },

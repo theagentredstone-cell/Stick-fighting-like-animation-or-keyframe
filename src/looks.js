@@ -147,6 +147,8 @@ export class Looks {
     g.mark.position.y = 0.8;
     g.dome = add(f.root, new THREE.Mesh(geoOf(['sphere', 1.35]), matOf(0x9cc8ff, 0.22)));
     g.dome.position.y = 1.0;
+    // Retribution: the sword hand glows red with stored damage
+    g.stored = add(f.handR, new THREE.Mesh(geoOf(['sphere', 0.2]), matOf(0xff3b2f, 0.55)));
   }
 
   // nodes: the fighter's perk set
@@ -248,6 +250,8 @@ export class Looks {
     s.mark.visible = f.markT > 0;
     if (s.mark.visible) { s.mark.rotation.y += dt * 3; s.mark.position.y = 0.8 + Math.sin(t * 4) * 0.04; }
     s.dome.visible = !!f.domeOn;
+    s.stored.visible = (f.stored || 0) > 0.5;
+    if (s.stored.visible) s.stored.scale.setScalar(0.6 + Math.min(1.6, f.stored / 15) * (0.9 + 0.1 * Math.sin(t * 14)));
     if (s.dome.visible) s.dome.scale.setScalar(1 + 0.03 * Math.sin(t * 8));
   }
 }

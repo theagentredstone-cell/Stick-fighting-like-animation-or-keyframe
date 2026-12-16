@@ -104,6 +104,8 @@ const hz = new Hazards(scene, world, {
   status: (o, t, ex) => applyStatusTo(o, t, ex),
   foes: foesOf,
   dodge: (t, o) => game.onDodge(t, o),
+  walls: (t, h) => game.walls(t, { x: h.px, y: h.py, z: h.pz }),
+  onEnd: (h) => { if (h.look === 'boomer' && h.owner) h.owner.shieldOut = false; },
   fx, sfx: (n, v) => sfx.play(n, v),
 });
 const clones = new Clones(scene);
@@ -118,6 +120,8 @@ const perks = new Perks({
   colorOf: (f) => colorOf(f),
   hurt: (f, n) => bonusDamage(f, n),
   now: () => performance.now() / 1000,
+  cry: (f) => game.cry(f),
+  waves: () => waves.on,
   shoot: (f, x, y, z, vx, vy, vz, ex) => game.shoot(f, x, y, z, vx, vy, vz, ex),
   // a shadow clone: live (copies attacks) if its owner is simulated here; shown on my friend's screen too
   clone: (f, o, local) => {
@@ -476,7 +480,11 @@ const game = {
     // skill-tree perks add flags to the hit (burn, stun, explosive throws...)
     const ex = { ...perks.extras(att, target, m), ...(ex0 || {}) };
     // later hits in a long combo do less damage; levels, tree perks and buffs scale it
-    const dmg = m.dmg * Math.max(0.4, 1 - 0.07 * target.comboHits) * att.dmgOut(target, m) * (ex.mul || 1) + (ex.bonus || 0) + (ex.src ? 0 : att.spendStored());
+    // Retribution (tree): stored, blocked damage comes out with the next hit
+    const stored = ex.src ? 0 : att.spendStored();
+    if (stored > 10) { ex.kb = ex.kb || [7, 11]; ex.ln = 1; }
+    if (stored > 4) { fx.ring(x, y, z, 2.2, 0xff3b2f); callout('Retribution!', colorOf(att)); }
+    const dmg = m.dmg * Math.max(0.4, 1 - 0.07 * target.comboHits) * att.dmgOut(target, m) * (ex.mul || 1) + (ex.bonus || 0) + stored;
 
     if (online.on) {
       // My hit on my friend: I decide it landed, they decide hit / block / parry on their side.
@@ -516,6 +524,12 @@ const game = {
     return res;
   },
   callout(text, f, big) { callout(text, typeof f === 'string' ? f : colorOf(f), big); },
+  // Fortress (tree): a guarding knight's dome stops projectiles from any side
+  walls(t, p) {
+    if (!t.domeOn) return false;
+    fxBlock(p.x, p.y, p.z);
+    return true;
+  },
   get cam() { return cam; },
   onDodge(dodger) {
     if (online.on) { sfx.play('dodge'); net.send({ t: 'fx', k: 'dodge' }); return; }
@@ -682,7 +696,9 @@ function onNetMsg(m) {
       break;
     case 'grab': { // my friend grabbed me: get held where they say, unless I'm dodging
       const p = Array.isArray(m.p) ? m.p.map((v) => +v || 0) : null;
-      if (p && player.hittable() && player.iframes <= 0 && !round.over) player.grabbedAt(p[0], p[1], p[2], +m.y || 0, 0.9);
+      const wall = player.perks.has('k_unbreak') && (player.state === 'guard' || player.state === 'blockstun');
+      if (p && wall) { fxBlock(p[0], p[1], p[2]); net.send({ t: 'fx', k: 'break' }); } // Unbreakable (tree): grabs bounce off the guard
+      else if (p && player.hittable() && player.iframes <= 0 && !round.over) player.grabbedAt(p[0], p[1], p[2], +m.y || 0, 0.9);
       break;
     }
     case 'hello': // guest says hi; host sends the match setup

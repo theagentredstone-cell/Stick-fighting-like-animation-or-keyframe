@@ -426,22 +426,44 @@ const KP = {
 
 const bash = {
   id: 'bash', name: 'Shield Bash', label: 'Bash', cd: 4,
-  start(f, foe, game, s) { f.face(foe, 9); s.phase = 'charge'; game.sfx('dash'); },
+  start(f, foe, game, s) {
+    f.face(foe, 12);
+    // Shield Boomerang (tree): throw the shield instead (unless it's already out)
+    if (f.perks && f.perks.has('k_boomer') && !f.shieldOut) {
+      s.phase = 'throw';
+      f.vel.x *= 0.2; f.vel.z *= 0.2;
+      return;
+    }
+    s.phase = 'charge'; s.wall = f.perks && f.perks.has('k_wall');
+    game.sfx('dash');
+  },
   update(f, foe, game, s) {
     const d = f.dir;
+    if (s.phase === 'throw') {
+      if (!s.thrown && s.t > 0.1) {
+        s.thrown = true; f.shieldOut = true;
+        game.perks?.c.spawn(f, { k: 'proj', look: 'boomer', x: f.pos.x + d.x * 0.6, y: f.pos.y + 1.2 * f.scale, z: f.pos.z + d.z * 0.6, dx: d.x, dz: d.z, sp: 20, range: 14, r: 0.85, ret: true, mv: 'bash' });
+        game.sfx('dash');
+      }
+      return s.t > 0.32;
+    }
     if (s.phase === 'charge') {
       f.vel.x = d.x * 18; f.vel.z = d.z * 18;
-      if (foe) {
-        const res = f.strikeSphere(foe, game, 'bash', 1.0, 1.15, 0.85);
-        if (res) { s.phase = 'recover'; s.rt = s.t; f.vel.x *= 0.15; f.vel.z *= 0.15; }
+      for (const t of s.wall ? (f.foesNear ? f.foesNear() : [foe]) : [foe]) {
+        if (!t || (s.hitSet && s.hitSet.has(t))) continue;
+        // Shield Wall (tree): pin them to the shield and drive on into a wall
+        const res = f.strikeSphere(t, game, 'bash', 1.0, 1.15, 0.85, s.wall ? { kb: [20, 5], ln: 1 } : undefined);
+        if (!res) continue;
+        if (s.wall) { (s.hitSet || (s.hitSet = new Set())).add(t); continue; }
+        s.phase = 'recover'; s.rt = s.t; f.vel.x *= 0.15; f.vel.z *= 0.15; break;
       }
-      if (s.phase === 'charge' && s.t > 0.32) { s.phase = 'recover'; s.rt = s.t; }
+      if (s.phase === 'charge' && s.t > (s.wall ? 0.5 : 0.32)) { s.phase = 'recover'; s.rt = s.t; }
       return false;
     }
     f.friction(1 / 60, 10);
     return s.t - s.rt > 0.28;
   },
-  pose() { return { p: KP.bash, rate: 30 }; },
+  pose(f, s) { return { p: s.phase === 'throw' ? (s.t < 0.1 ? KP.bash : TP.throwS) : KP.bash, rate: 30 }; },
   aiWhen: (f, foe, d) => (d > 2 && d < 8) || ((foe.state === 'guard' || foe.state === 'blockstun') && d < 3),
 };
 
@@ -450,16 +472,27 @@ const whirl = {
   start(f, foe, game, s) { f.armor = true; s.next = 0.1; s.hits = 0; s.trail = true; game.sfx('swing', 1); },
   update(f, foe, game, s) {
     const sp = 4;
+    const holy = f.perks && f.perks.has('k_holy');
+    const end = holy ? 1.3 : 0.86;
     f.vel.x = f.move.x * sp; f.vel.z = f.move.z * sp;
     if (s.t >= s.next && foe) {
-      const last = s.t >= 0.86;
+      const last = s.t >= end;
       s.next += 0.18;
-      const r = rel(f, foe);
-      if (r.d < (last ? 2.2 : 2.1) && r.dy > -0.8 && r.dy < 1.8) f.hitDirect(foe, game, last ? 'whirlEnd' : 'whirl');
-      else game.sfx('swing', 0.7);
+      // Holy Whirlwind (tree): hit everyone around, and drag the rest in
+      const list = holy ? (f.foesNear ? f.foesNear() : [foe]) : [foe];
+      let any = false;
+      for (const t of list) {
+        if (!t) continue;
+        const r = rel(f, t);
+        if (r.dy < -0.8 || r.dy > 1.8) continue;
+        if (r.d < (holy ? 2.5 : last ? 2.2 : 2.1)) { f.hitDirect(t, game, last ? 'whirlEnd' : 'whirl'); any = true; }
+        else if (holy && r.d < 5.5) f.hitDirect(t, game, 'whirlPull', false, { src: 'perk' });
+      }
+      if (holy) { game.perks?.c.fx.ring(f.pos.x, f.pos.y + 0.9, f.pos.z, 2.6, 0xf2b705); game.perks?.c.fx.puff(f.pos.x, f.pos.y + 0.3, f.pos.z, 1.4, 2, 0xfff4cf, 0.5); }
+      if (!any) game.sfx('swing', 0.7);
       if (last) s.next = 99;
     }
-    return s.t > 1.0;
+    return s.t > end + 0.14;
   },
   end(f) { f.armor = false; },
   pose(f, s) { return { p: KP.whirl, rate: 30, spin: s.t * 17 }; },
@@ -506,6 +539,7 @@ const judgment = {
     f.vel.set(0, 0, 0);
     const R = 4.5 * (1 + f.mods.judgR);
     game.shock(f, f.pos.x, f.pos.y, f.pos.z, R, true);
+    game.perks?.ev(f, 'judgLand', { x: f.pos.x, y: f.pos.y, z: f.pos.z, R });
     for (const foe of f.foesNear ? f.foesNear() : [f.foeRef]) {
       if (!foe) continue;
       const r = rel(f, foe);
@@ -532,6 +566,8 @@ const TP = {
     lLx: -0.9, kL: 1.4, lRx: -0.2, kR: 0.9 }),
   lance: pose({ bodyY: 0.84, pitch: 0.45, headX: -0.35, twist: 0.5, aLx: -1.4, aLz: -0.2, eL: -1.5, aRx: -1.55, aRz: 0.05, eR: -0.02,
     lLx: -1.0, kL: 1.0, lRx: 0.8, kR: 0.4 }),
+  throwS: pose({ bodyY: 0.86, pitch: 0.3, twist: 0.7, aLx: -1.55, aLz: 0.6, eL: -0.05, aRx: 0.4, aRz: 0.4, eR: -0.6,
+    lLx: -0.8, kL: 0.8, lRx: 0.6, kR: 0.4 }),
   cry: pose({ bodyY: 0.9, pitch: -0.2, headX: -0.5, aLx: -2.6, aLz: 0.6, eL: -0.3, aRx: -2.8, aRz: 0.4, eR: -0.2,
     lLx: -0.5, lLz: 0.2, kL: 0.5, lRx: 0.4, lRz: 0.2, kR: 0.4 }),
 };
@@ -737,8 +773,20 @@ const grapple = {
 
 const lance = {
   id: 'lance', name: 'Lance Charge', label: 'Lance', cd: 8,
-  start(f, foe, game, s) { f.face(foe, 14); s.phase = 'run'; f.armor = true; s.trail = true; game.sfx('dash'); },
-  update(f, foe, game, s) { return rush(f, foe, game, s, 'lance', 21, 0.6, 1.4); },
+  start(f, foe, game, s) {
+    f.face(foe, 14); s.phase = 'run'; f.armor = true; s.trail = true; game.sfx('dash');
+    // Cavalry (tree): two charges before the cooldown
+    if (f.perks && f.perks.has('k_cavalry')) {
+      const i = f.abil.indexOf(this);
+      if (i >= 0 && i < 2) {
+        if (!f.lance2) { f.lance2 = true; f.cd[i] = f.cdMax[i] = 0.6; } else f.lance2 = false;
+      }
+    }
+  },
+  update(f, foe, game, s) {
+    const P = f.perks || new Set();
+    return rush(f, foe, game, s, 'lance', 21, P.has('k_pierce') ? 0.84 : 0.6, 1.4, { pierce: P.has('k_pierce'), steer: P.has('k_cavalry') });
+  },
   end(f) { f.armor = false; },
   pose(f, s) { return { p: s.phase === 'run' ? TP.lance : KP.bash, rate: 30 }; },
   aiWhen: (f, foe, d) => d > 3 && d < 12,
@@ -746,7 +794,7 @@ const lance = {
 
 const cry = {
   id: 'cry', name: 'War Cry', label: 'Cry', cd: 12,
-  start(f, foe, game, s) { f.buffT = 5; f.vel.x *= 0.2; f.vel.z *= 0.2; game.cry(f); },
+  start(f, foe, game, s) { f.buffT = 5; f.vel.x *= 0.2; f.vel.z *= 0.2; game.cry(f); game.perks?.ev(f, 'cry'); },
   update(f, foe, game, s) { return s.t > 0.45; },
   pose() { return { p: TP.cry, rate: 26 }; },
   aiWhen: (f, foe, d) => d < 7 && f.buffT <= 0,

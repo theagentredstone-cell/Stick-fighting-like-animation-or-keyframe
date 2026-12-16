@@ -161,5 +161,14 @@ Object.assign(MOVES, {
   kunaiBoom: { dmg: 6, kb: [5, 9], launch: true, shake: 0.45, r: 1 },
   cloneStrike: { dmg: 3, kb: [1, 0], stun: 0.45, shake: 0.12, r: 1, hs: 0.03 },
   cloneFinisher: { dmg: 8, kb: [5, 13], launch: true, shake: 0.5, r: 1 },
+  // Knight
+  mirrorBeam: { dmg: 8, kb: [8, 9], launch: true, shake: 0.45, r: 1 },
+  aegisWave: { dmg: 6, kb: [10, 11], launch: true, unblockable: true, shake: 0.6, r: 1 },
+  lightWave: { dmg: 6, kb: [5, 3], stun: 0.4, shake: 0.3, r: 1, blade: true },
+  lightBurn: { dmg: 3, kb: [0.5, 0], stun: 0.25, shake: 0.08, r: 1, hs: 0.02 },
+  smite: { dmg: 8, kb: [2, 17], launch: true, shake: 0.55, r: 1 },
+  whirlPull: { dmg: 1, kb: [-7, 1], stun: 0.3, shake: 0.08, r: 1, hs: 0.02 },
+  rallyBlast: { dmg: 5, kb: [12, 8], launch: true, shake: 0.5, r: 1 },
+  breakSpike: { dmg: 8, kb: [4, 13], launch: true, shake: 0.45, r: 1 },
 });
 for (const k in MOVES) MOVES[k].name = k;
