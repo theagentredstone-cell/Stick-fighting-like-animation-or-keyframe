@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Stick fighter prototype</title>
+<meta name="claude:search" content="A 3D stick figure fighting game prototype that runs in the browser with touch controls, keyboard or a game controller. You fight a red stick figure opponent that attacks, blocks and dodges back, with combos, parries, chase moves, wall runs and ledge climbing in a graph-paper arena under a cinematic third-person camera. Similar to arena brawlers and close third-person action games.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;700;800&family=Permanent+Marker&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--paper:light-dark(#f6f2e8,#1e2028);--ink:light-dark(#15171f,#f1ede4);--soft:light-dark(#5a5d68,#b9b5ab);--line:light-dark(#15171f,#000);--blue:#2f5bd8;--red:#d23a2f}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#e7e1d3;overscroll-behavior:none}
+body{font:16px/1.5 Nunito,system-ui,sans-serif;color:var(--ink);-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:none;-webkit-tap-highlight-color:transparent}
+canvas#game{position:fixed;inset:0;width:100%;height:100%;display:block}
+[hidden]{display:none!important}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+
+/* HUD over the game: fixed colours, the arena is always paper */
+.chip{position:fixed;top:calc(10px + env(safe-area-inset-top));left:calc(12px + env(safe-area-inset-left));background:rgba(21,23,31,.82);color:#f6f2e8;border-radius:999px;padding:6px 14px;font-size:13px;font-weight:700;pointer-events:none}
+.chip span{opacity:.6;font-weight:500;margin-left:6px}
+#gear{position:fixed;top:calc(6px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));width:44px;height:44px;border-radius:50%;border:0;background:rgba(21,23,31,.82);color:#f6f2e8;display:grid;place-items:center}
+#gear svg{width:22px;height:22px}
+#combo{position:fixed;right:calc(22px + env(safe-area-inset-right));top:24%;text-align:right;color:#15171f;pointer-events:none;opacity:0;transition:opacity .35s;font-family:'Permanent Marker',cursive;text-shadow:3px 3px 0 #f6f2e8,-2px -2px 0 #f6f2e8,2px -2px 0 #f6f2e8,-2px 2px 0 #f6f2e8}
+#combo.show{opacity:1}
+#combo b{display:block;font-size:58px;line-height:1;font-weight:400;color:var(--red)}
+#combo span{font-size:22px}
+#combo small{display:block;font:800 13px Nunito,sans-serif;color:#15171f}
+#combo.pop b{animation:pop .22s ease-out}
+#callout{position:fixed;left:50%;top:20%;transform:translateX(-50%);font-family:'Permanent Marker',cursive;font-size:34px;color:var(--red);opacity:0;pointer-events:none;white-space:nowrap;text-shadow:3px 3px 0 #15171f}
+#callout.pop{animation:callout 1.1s ease-out forwards}
+@keyframes pop{0%{transform:scale(1.45)}100%{transform:scale(1)}}
+@keyframes callout{0%{opacity:0;transform:translateX(-50%) scale(1.6)}12%{opacity:1;transform:translateX(-50%) scale(1)}75%{opacity:1}100%{opacity:0;transform:translateX(-50%) translateY(-14px)}}
+#bars{position:fixed;top:calc(8px + env(safe-area-inset-top));left:calc(12px + env(safe-area-inset-left));right:calc(64px + env(safe-area-inset-right));display:none;gap:16px;pointer-events:none}
+body.fight #bars{display:flex}
+body.fight .chip{display:none}
+.bar{flex:1 1 0;max-width:340px}
+.bar.f{margin-left:auto;text-align:right}
+.bar .lbl{display:flex;justify-content:space-between;gap:8px;font:800 13px/1.3 Nunito,sans-serif;color:#15171f;text-shadow:0 1px 0 #f6f2e8,0 -1px 0 #f6f2e8}
+.bar.f .lbl{flex-direction:row-reverse}
+.bar .lbl small{font-size:13px;letter-spacing:1px}
+.bar.p .lbl small{color:var(--blue)}.bar.f .lbl small{color:var(--red)}
+.bar i{display:block;position:relative;height:14px;border:2px solid #15171f;border-radius:8px;background:rgba(246,242,232,.9);overflow:hidden}
+.bar i b,.bar i em{position:absolute;inset:0;transform-origin:left}
+.bar.f i b,.bar.f i em{transform-origin:right}
+.bar i em{background:#f2b705;transition:transform .5s .3s}
+.bar.p i b{background:var(--blue)}.bar.f i b{background:var(--red)}
+#hint{position:fixed;left:50%;top:calc(54px + env(safe-area-inset-top));transform:translateX(-50%);background:#15171f;color:#f2b705;font:800 14px Nunito,sans-serif;padding:7px 14px;border-radius:999px;opacity:0;transition:opacity .1s;pointer-events:none;white-space:nowrap}
+#hint.show{opacity:1}
+#callout.big{font-size:44px}
+#arrow{position:fixed;left:0;top:0;width:0;height:0;border-top:13px solid transparent;border-bottom:13px solid transparent;border-left:22px solid var(--red);filter:drop-shadow(2px 2px 0 #15171f);opacity:0;pointer-events:none;transition:opacity .2s}
+#arrow.show{opacity:1}
+
+/* touch controls */
+#touch{position:fixed;inset:0;pointer-events:none;display:none}
+body.touch #touch{display:block}
+#stick{position:absolute;left:calc(86px + env(safe-area-inset-left));top:calc(100% - 92px - env(safe-area-inset-bottom));width:116px;height:116px;transform:translate(-50%,-50%);border-radius:50%;border:2px solid rgba(21,23,31,.4);background:rgba(255,255,255,.28);opacity:.6}
+#stick.live{opacity:1}
+#knob{position:absolute;left:50%;top:50%;width:54px;height:54px;border-radius:50%;background:rgba(21,23,31,.78);transform:translate(-50%,-50%)}
+.tb{position:absolute;pointer-events:auto;border-radius:50%;border:2px solid #15171f;background:rgba(246,242,232,.82);color:#15171f;font-weight:800;font-size:15px;display:grid;place-items:center;touch-action:none;box-shadow:0 3px 0 #15171f;transition:transform .06s}
+.tb.on{transform:translateY(3px);box-shadow:0 0 0 #15171f;background:#15171f;color:#f6f2e8}
+.tb.cue{border-color:#f2b705;box-shadow:0 0 0 4px #f2b705,0 3px 0 #15171f;animation:cue .35s ease-in-out infinite alternate}
+@keyframes cue{to{transform:scale(1.12)}}
+#bAtk{width:94px;height:94px;right:calc(22px + env(safe-area-inset-right));bottom:calc(26px + env(safe-area-inset-bottom));background:var(--blue);color:#fff;font-size:18px}
+#bAtk.on{background:#1c3a99}
+#bJump{width:70px;height:70px;right:calc(132px + env(safe-area-inset-right));bottom:calc(20px + env(safe-area-inset-bottom))}
+#bDash{width:70px;height:70px;right:calc(34px + env(safe-area-inset-right));bottom:calc(136px + env(safe-area-inset-bottom))}
+#bGuard{width:64px;height:64px;right:calc(130px + env(safe-area-inset-right));bottom:calc(112px + env(safe-area-inset-bottom));font-size:14px}
+
+/* start screen + menu (follow the viewer's light/dark theme) */
+.overlay{position:fixed;inset:0;display:grid;place-items:center;padding:calc(12px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));background:rgba(21,23,31,.42);touch-action:auto;-webkit-user-select:text;user-select:text}
+.card{background:var(--paper);color:var(--ink);border:2px solid var(--line);border-radius:16px;box-shadow:6px 6px 0 var(--line);width:min(620px,100%);max-height:100%;overflow:auto;padding:22px 24px;-webkit-overflow-scrolling:touch}
+.card h1{font:400 40px/1.05 'Permanent Marker',cursive;margin:0 0 6px}
+.card h1 em{font-style:normal;color:var(--blue)}
+.card h2{font-size:16px;margin:16px 0 6px;font-weight:800}
+.card p{margin:0 0 8px;color:var(--soft)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:4px 22px}
+.cols ul,.moves{margin:0;padding:0;list-style:none}
+.cols li,.moves li{padding:3px 0;font-size:15px}
+kbd{font:800 12px Nunito,sans-serif;border:1.5px solid currentColor;border-radius:6px;padding:0 6px;margin-right:2px;white-space:nowrap}
+.moves b{color:var(--red);font-weight:800}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+.sticky{position:sticky;bottom:-22px;margin:18px -24px -22px;padding:12px 24px 16px;background:var(--paper);border-top:1px solid color-mix(in srgb,var(--ink) 15%,transparent)}
+.primary,.ghost{min-height:48px;border-radius:12px;padding:0 22px;font-weight:800;font-size:17px;border:2px solid var(--line)}
+.primary{background:var(--blue);color:#fff;box-shadow:0 4px 0 var(--line);flex:1 1 200px}
+.primary:disabled{opacity:.6;cursor:wait}
+.ghost{background:transparent}
+.setting{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;padding:10px 0;border-bottom:1px solid color-mix(in srgb,var(--ink) 15%,transparent)}
+.setting>span{font-weight:800}
+.seg{display:flex;border:2px solid var(--line);border-radius:12px;overflow:hidden}
+.seg button{min-height:44px;padding:0 14px;border:0;background:transparent;font-weight:700;font-size:15px}
+.seg button+button{border-left:2px solid var(--line)}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+#err{color:var(--red);font-weight:700}
+details{margin-top:14px}
+summary{font-weight:800;cursor:pointer;min-height:32px}
+@media (prefers-reduced-motion:reduce){#combo.pop b,#callout.pop,.tb.cue{animation:none}#callout.pop{opacity:1}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div class="chip">Prototype 2 · training<span id="fps"></span></div>
+<div id="bars">
+  <div class="bar p"><div class="lbl"><span>You</span><small id="winsP"></small></div><i><em id="hpPt"></em><b id="hpP"></b></i></div>
+  <div class="bar f"><div class="lbl"><span>Red</span><small id="winsF"></small></div><i><em id="hpFt"></em><b id="hpF"></b></i></div>
+</div>
+<div id="hint">Dash or Jump to chase!</div>
+<button id="gear" class="ui" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>
+<div id="combo"><b id="hits">0</b><span>hits</span><small id="dmg"></small></div>
+<div id="callout"></div>
+<div id="arrow"></div>
+
+<div id="touch">
+  <div id="stick"><div id="knob"></div></div>
+  <button class="tb" data-btn="jump" id="bJump" tabindex="-1">Jump</button>
+  <button class="tb" data-btn="dash" id="bDash" tabindex="-1">Dash</button>
+  <button class="tb" data-btn="guard" id="bGuard" tabindex="-1">Guard</button>
+  <button class="tb" data-btn="attack" id="bAtk" tabindex="-1">Hit</button>
+</div>
+
+<div id="start" class="overlay ui">
+  <div class="card">
+    <h1>Stick <em>fighter</em></h1>
+    <p>Prototype 2: Red fights back now. Guard, parry and dodge, then chase them through the air. Turn your phone sideways for the best view. Opponent and difficulty are in settings.</p>
+    <div class="cols">
+      <div>
+        <h2>Touch</h2>
+        <ul>
+          <li>Left thumb anywhere: move</li>
+          <li><b>Hit</b>, <b>Jump</b>, <b>Dash</b>, <b>Guard</b> (hold) buttons</li>
+          <li>Drag on the right side: nudge the camera</li>
+        </ul>
+      </div>
+      <div>
+        <h2>Keyboard or controller</h2>
+        <ul>
+          <li><kbd>WASD</kbd> move · <kbd>Space</kbd> jump</li>
+          <li><kbd>J</kbd> or click: hit · <kbd>K</kbd>/<kbd>Shift</kbd> dash · <kbd>L</kbd> guard</li>
+          <li><kbd>Q</kbd><kbd>E</kbd> or right-drag: camera</li>
+          <li>Controller: <kbd>A</kbd> jump, <kbd>X</kbd> hit, <kbd>B</kbd> dash, <kbd>LB</kbd> guard</li>
+        </ul>
+      </div>
+    </div>
+    <h2>Try these</h2>
+    <ul class="moves">
+      <li><b>Hit, Hit, Hit</b>: jab, cross, spinning kick that launches</li>
+      <li><b>After a launch, Dash or Jump</b>: fly after them (the buttons glow)</li>
+      <li><b>In the air, Hit ×3</b>: two kicks, then a slam</li>
+      <li><b>Guard just as a hit lands</b>: parry. They're wide open</li>
+      <li><b>Dash through an attack</b>: dodge in slow motion</li>
+      <li><b>Getting juggled? Press Jump</b> to recover in the air</li>
+      <li><b>Jump at a wall while holding toward it</b>: run up it, then wall jump. Ledges you almost reach get climbed</li>
+    </ul>
+    <p id="err" hidden></p>
+    <div class="row sticky"><button id="go" class="primary" disabled>Loading…</button></div>
+  </div>
+</div>
+
+<div id="menu" class="overlay ui" hidden>
+  <div class="card">
+    <h1>Settings</h1>
+    <div class="setting"><span>Camera motion</span><div class="seg"><button data-set="cam" data-val="calm">Calm</button><button data-set="cam" data-val="normal">Normal</button><button data-set="cam" data-val="wild">Wild</button></div></div>
+    <div class="setting"><span>Screen shake</span><div class="seg"><button data-set="shake" data-val="on">On</button><button data-set="shake" data-val="off">Off</button></div></div>
+    <div class="setting"><span>Opponent</span><div class="seg"><button data-set="opp" data-val="fight">Fights back</button><button data-set="opp" data-val="stand">Dummy</button><button data-set="opp" data-val="wander">Wanders</button></div></div>
+    <div class="setting"><span>Difficulty</span><div class="seg"><button data-set="diff" data-val="easy">Easy</button><button data-set="diff" data-val="normal">Normal</button><button data-set="diff" data-val="hard">Hard</button></div></div>
+    <div class="setting"><span>Sound</span><div class="seg"><button data-set="sound" data-val="on">On</button><button data-set="sound" data-val="off">Off</button></div></div>
+    <div class="setting"><span>Graphics</span><div class="seg"><button data-set="quality" data-val="high">Sharp</button><button data-set="quality" data-val="low">Battery saver</button></div></div>
+    <details>
+      <summary>Moves</summary>
+      <ul class="moves">
+        <li><b>Hit, Hit, Hit</b>: jab, cross, spinning kick that launches</li>
+        <li><b>After a launch, Dash or Jump</b>: fly after them (the buttons glow)</li>
+        <li><b>In the air, Hit ×3</b>: two kicks, then a slam</li>
+        <li><b>Guard just as a hit lands</b>: parry. They're wide open</li>
+        <li><b>Dash through an attack</b>: dodge in slow motion</li>
+        <li><b>Getting juggled? Press Jump</b> to recover in the air</li>
+        <li><b>Jump at a wall while holding toward it</b>: run up it, then wall jump. Ledges you almost reach get climbed</li>
+      </ul>
+    </details>
+    <div class="row sticky"><button id="resume" class="primary">Resume</button><button id="reset" class="ghost">Restart</button></div>
+  </div>
+</div>
+
+<script>
+{
+  const show = (msg) => {
+    const e = document.getElementById('err');
+    if (!e) return;
+    e.hidden = false;
+    e.textContent = 'Something broke while loading: ' + msg;
+    const go = document.getElementById('go');
+    if (go && go.disabled) go.textContent = 'Could not start';
+  };
+  addEventListener('error', (ev) => show(ev.message || 'unknown error'));
+  addEventListener('unhandledrejection', (ev) => show(String(ev.reason && ev.reason.message || ev.reason)));
+}
+</script>
+<script type="module" src="dist/game.js"></script>
+</body>
+</html>

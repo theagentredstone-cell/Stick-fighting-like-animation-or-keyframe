@@ -1,0 +1,16 @@
+{
+  "name": "stick-fighter",
+  "version": "0.1.0",
+  "private": true,
+  "description": "3D stick figure fighting game prototype (browser, mobile-first)",
+  "scripts": {
+    "build": "esbuild src/main.js --bundle --minify --format=esm --target=es2020 --outfile=dist/game.js",
+    "watch": "esbuild src/main.js --bundle --format=esm --target=es2020 --outfile=dist/game.js --watch"
+  },
+  "dependencies": {
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.10"
+  }
+}
