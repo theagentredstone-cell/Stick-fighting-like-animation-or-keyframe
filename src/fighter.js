@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { TAU, clamp, wrap, damp, ease, I, P, mirror } from './pose.js';
 import { MOVES } from './moves.js';
 import { CLASSES, abilitiesOf } from './classes.js';
+import { ABILITIES } from './abilities.js';
+import { BASE_MODS } from './tree.js';
 
 export { MOVES };
 
@@ -71,6 +73,10 @@ export class Fighter {
     this.ghostT = 0; this.time = Math.random() * 10;
     this.trailOn = false; this.trail = null; this.puppetMode = false;
     this.foeFace = true; this.world = null; this.foeRef = null;
+    // build (level + skill tree): mods, timed effects from skills
+    this.mods = { ...BASE_MODS }; this.level = 1; this.cdMax = [1, 1];
+    this.hidden = 0; this.buffT = 0; this.ambushT = 0; this.counterT = 0; this.counterFoe = null;
+    this.fadeA = 1; this.local = false; this.ropeTo = null; this.scale = 1;
     this.cur = P.guard.slice(); this.tgt = P.guard.slice();
     this.build(scene, color, accent);
     this.setClass(cls || CLASSES.brawler);
@@ -147,6 +153,33 @@ export class Fighter {
     this.shadow.rotation.x = -Math.PI / 2;
     this.shadow.renderOrder = 1;
     scene.add(this.shadow);
+    // grappling hook line, drawn from the right hand to ropeTo
+    this.rope = new THREE.Mesh(geo('rope', () => new THREE.CylinderGeometry(0.025, 0.025, 1, 5)), new THREE.MeshBasicMaterial({ color: 0x15171f }));
+    this.rope.visible = false;
+    scene.add(this.rope);
+  }
+
+  // see-through while hidden by a Smoke Bomb (body material is per fighter; gear gets its own copy once)
+  setFade(a) {
+    this.fadeA = a;
+    this.root.traverse((o) => {
+      if (!o.isMesh) return;
+      if (o.material !== this.mat && !o.userData.own) {
+        if (a >= 1) return;
+        o.material = o.material.clone(); o.userData.own = true;
+      }
+      const m = o.material;
+      if (m.transparent !== a < 1) { m.transparent = a < 1; m.needsUpdate = true; }
+      m.opacity = a; m.depthWrite = a >= 1;
+    });
+    this.shadow.visible = a >= 0.3;
+  }
+
+  // bigger or smaller fighters (wave enemies)
+  setScale(k) {
+    this.scale = k;
+    this.root.scale.setScalar(k);
+    this.r = 0.4 * k; this.h = 2 * k;
   }
 
   // weapons, shield, helm, fist wraps
@@ -176,6 +209,7 @@ export class Fighter {
       add(this.handR, g);
     };
     this.band.visible = true;
+    this.fadeA = -1; // new gear: re-apply any see-through next frame
     for (const t of this.tails) { t.userData.mesh.scale.set(1, 1, 1); t.userData.mesh.position.y = -0.17; }
     if (kind === 'fists') hand(0.105, WRAP);
     if (kind === 'katana') {
@@ -218,18 +252,34 @@ export class Fighter {
     }
   }
 
-  setClass(cls) {
+  // cls: a class loadout. build: from tree.computeBuild (level, mods, equipped skills); optional.
+  setClass(cls, build) {
+    const changed = !this.cls || this.cls.key !== cls.key;
     this.cls = cls;
-    this.abil = abilitiesOf(cls);
+    this.build = build || null;
+    this.mods = build ? build.mods : { ...BASE_MODS };
+    this.level = build ? build.level : 1;
+    this.abil = build ? build.abilities.map((id) => ABILITIES[id]) : abilitiesOf(cls);
     const ratio = this.maxHp ? this.hp / this.maxHp : 1;
-    this.maxHp = cls.hp;
-    this.hp = Math.max(1, Math.round(cls.hp * ratio));
-    this.spdMax = T.maxSpeed * cls.speed;
+    this.maxHp = Math.round(cls.hp * (1 + this.mods.hp) * (this.hpMul || 1));
+    this.hp = Math.max(1, Math.round(this.maxHp * ratio));
+    this.spdMax = T.maxSpeed * cls.speed * (1 + this.mods.spd) * (this.spdMul || 1);
     this.jmp = cls.jump;
     this.idle = P[cls.idle] || P.guard;
-    this.cd = [0, 0]; this.ult = 0;
+    if (changed) { this.cd = [0, 0]; this.ult = 0; }
     if (this.state === 'skill') this.setState('move');
-    this.buildGear(cls.gear);
+    if (changed) this.buildGear(cls.gear);
+  }
+
+  // damage multiplier for my hit on target (level, tree, buffs)
+  dmgOut(target, m) {
+    let k = 1 + this.mods.dmg;
+    if (m.grab) k += this.mods.throwDmg;
+    if (this.buffT > 0) k += 0.25;
+    if (this.ambushT > 0) { k += 0.4; this.ambushT = 0; }
+    if (this.mods.execute && target && target.hp < target.maxHp * 0.3) k += 0.25;
+    if (this.mods.momentum && target) k += Math.min(0.2, 0.04 * target.comboHits);
+    return k * (this.dmgMul || 1);
   }
 
   // ---------- input ----------
@@ -249,15 +299,15 @@ export class Fighter {
 
   hittable() { return !this.ko && this.invuln <= 0 && this.state !== 'down' && this.state !== 'getup'; }
   get dir() { return { x: Math.sin(this.yaw), z: Math.cos(this.yaw) }; }
-  chest(v) { return v.set(this.pos.x, this.pos.y + 1.2, this.pos.z); }
+  chest(v) { return v.set(this.pos.x, this.pos.y + 1.2 * this.scale, this.pos.z); }
   // true while a chase (Dash or Jump after a launch) is possible
   canChase(foe) { return this.chaseT > 0 && foe && foe.state === 'launched' && !foe.ko && (this.state === 'attack' || this.state === 'move'); }
   // seconds left on a skill's cooldown, 0..1 of the full time (ult: 1 - charge)
   skillLeft(i) {
     if (i === 2) return 1 - this.ult / 100;
-    return this.abil[i] ? clamp(this.cd[i] / this.abil[i].cd, 0, 1) : 0;
+    return this.abil[i] ? clamp(this.cd[i] / (this.cdMax[i] || this.abil[i].cd), 0, 1) : 0;
   }
-  gainUlt(v) { if (this.state !== 'skill' || !this.skill || !this.skill.ab.ult) this.ult = Math.min(100, this.ult + v); }
+  gainUlt(v) { if (this.state !== 'skill' || !this.skill || !this.skill.ab.ult) this.ult = Math.min(100, this.ult + v * (1 + this.mods.ult)); }
 
   // turn toward the foe if it's within range; returns the flat distance
   face(foe, range) {
@@ -277,6 +327,15 @@ export class Fighter {
     this.chaseT -= dt; this.lastHitT += dt; this.climbT -= dt; this.slideT -= dt;
     if (this.state !== 'skill') this.invuln -= dt;
     this.cd[0] = Math.max(0, this.cd[0] - dt); this.cd[1] = Math.max(0, this.cd[1] - dt);
+    this.hidden -= dt; this.buffT -= dt; this.ambushT -= dt;
+    // Second Wind: heal slowly while guarding
+    if (this.mods.regen && this.state === 'guard' && !this.ko) this.hp = Math.min(this.maxHp, this.hp + this.mods.regen * dt);
+    // Riposte: strike back right after a parry
+    if (this.counterT > 0 && (this.counterT -= dt) <= 0 && this.counterFoe) {
+      const cf = this.counterFoe;
+      this.counterFoe = null;
+      if ((this.state === 'guard' || this.state === 'blockstun' || this.state === 'move') && cf.hittable()) this.startAttack('riposte', cf, game);
+    }
 
     switch (this.state) {
       case 'move': this.sMove(dt, foe, game); break;
@@ -314,7 +373,7 @@ export class Fighter {
         if (this.st > 0.35) this.setState('move');
         break;
     }
-    if (this.state !== 'mantle' && this.state !== 'grabbed') this.physics(dt, world, game);
+    if (this.state !== 'mantle' && this.state !== 'grabbed' && !(this.state === 'skill' && this.skill && this.skill.noPhys)) this.physics(dt, world, game);
     this.animate(dt);
   }
 
@@ -403,8 +462,8 @@ export class Fighter {
   }
 
   resetAir() {
-    this.airJumps = 1; this.airDashes = this.cls.airDashes; this.airAtks = 0;
-    this.lastWallN = null; this.sameWall = 0; this.climbs = this.cls.wallClimbs;
+    this.airJumps = 1; this.airDashes = this.cls.airDashes + this.mods.airDash; this.airAtks = 0;
+    this.lastWallN = null; this.sameWall = 0; this.climbs = this.cls.wallClimbs + this.mods.climbs;
   }
 
   tryJump(game) {
@@ -423,7 +482,7 @@ export class Fighter {
       this.sameWall = same ? this.sameWall + 1 : 0;
       this.lastWallN = [nx, nz];
       this.wallT = 0; this.wallLock = 0.12; this.jumpCut = true; this.flipT = 0;
-      this.airJumps = 1; this.airDashes = this.cls.airDashes; this.climbs = this.cls.wallClimbs;
+      this.airJumps = 1; this.airDashes = this.cls.airDashes + this.mods.airDash; this.climbs = this.cls.wallClimbs + this.mods.climbs;
       game.sfx('jump2'); game.onWallJump?.(this);
     } else if (this.airJumps > 0) {
       this.airJumps--;
@@ -451,7 +510,7 @@ export class Fighter {
     const sp = T.dashSpeed * (0.9 + 0.1 * this.cls.speed);
     this.vel.set(d.x * sp, 0, d.z * sp);
     this.buf.dash = 0; this.dashCd = T.dashCooldown; this.flipT = -1;
-    this.iframes = T.dodgeTime; // the start of a dash dodges attacks
+    this.iframes = T.dodgeTime + this.mods.dodge; // the start of a dash dodges attacks
     this.setState('dash');
     game.sfx('dash');
     return true;
@@ -558,7 +617,10 @@ export class Fighter {
       if (i < 2 && this.cd[i] > 0) continue;
       if (i === 2 && this.ult < 100) continue;
       this.buf[key] = 0;
-      if (i < 2) this.cd[i] = ab.cd; else this.ult = 0;
+      if (i < 2) {
+        const cut = Math.min(0.5, this.mods.cdr + (ab.cdMod ? this.mods[ab.cdMod] || 0 : 0));
+        this.cd[i] = this.cdMax[i] = ab.cd * (1 - cut);
+      } else this.ult = 0;
       this.startSkill(ab, foe, game);
       return true;
     }
@@ -567,6 +629,7 @@ export class Fighter {
 
   startSkill(ab, foe, game) {
     this.flipT = -1;
+    if (ab.id !== 'smoke') this.hidden = Math.min(this.hidden, 0);
     this.setState('skill');
     this.skill = { ab, t: 0, grav: 1 };
     ab.start(this, foe, game, this.skill);
@@ -636,6 +699,7 @@ export class Fighter {
 
   startAttack(name, foe, game) {
     const m = MOVES[name];
+    this.hidden = Math.min(this.hidden, 0); // attacking gives you away
     if (m.air) this.airAtks++;
     this.buf.attack = 0;
     this.flipT = -1;
@@ -702,18 +766,30 @@ export class Fighter {
   }
 
   hurtDist(x, y, z) {
-    const lo = this.pos.y + 0.3, hi = this.pos.y + 1.7;
+    const lo = this.pos.y + 0.3 * this.scale, hi = this.pos.y + 1.7 * this.scale;
     const cy = clamp(y, lo, hi);
     return Math.hypot(x - this.pos.x, y - cy, z - this.pos.z);
+  }
+
+  // light hits can't interrupt: Whirlwind, War Cry, and tree perks for heavy attacks and charges
+  armored() {
+    if (this.armor || this.buffT > 0) return true;
+    if (this.mods.heavyArmor && this.state === 'attack' && this.atk && this.atk.m && this.atk.m.launch) return true;
+    if (this.mods.chargeArmor) {
+      if (this.state === 'attack' && this.atk && this.atk.name === this.cls.moves.dash) return true;
+      if (this.state === 'skill' && this.skill && (this.skill.ab.id === 'bash' || this.skill.ab.id === 'lance')) return true;
+    }
+    return false;
   }
 
   // Decide what an incoming hit does: 'parry', 'block' or 'hit'. dmg is already scaled.
   receive(m, dx, dz, dmg, canKO) {
     this.brokeGuard = false;
+    dmg *= 1 - this.mods.def;
     const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
     const facing = fx * -dx + fz * -dz > 0.15;
     if ((this.state === 'guard' || this.state === 'blockstun') && facing && !m.unblockable) {
-      if (this.guardT < this.cls.parry) return 'parry';
+      if (this.guardT < this.cls.parry + this.mods.parry) return 'parry';
       if (!m.guardBreak) {
         this.setState('blockstun');
         this.blockstun = m.launch ? 0.32 : 0.2;
@@ -726,7 +802,7 @@ export class Fighter {
       this.brokeGuard = true;
     }
     // armor (Whirlwind): light hits hurt less and don't interrupt
-    if (this.armor && !m.launch && !m.grab) {
+    if (this.armored() && !m.launch && !m.grab) {
       this.hp = Math.max(canKO ? 0 : 1, this.hp - dmg * 0.5);
       this.flash = 0.06;
       if (this.hp <= 0) { this.ko = true; this.setState('move'); this.takeHit({ ...m, launch: true, kb: [10, 9] }, dx, dz); }
@@ -979,7 +1055,23 @@ export class Fighter {
       t.rotation.z = t.userData.side * 0.25;
     }
     const f = this.flash > 0 ? 0.6 : 0;
-    this.mat.emissive.setRGB(f, f, f);
+    if (f <= 0 && this.buffT > 0) { // War Cry: a warm pulse
+      const g = 0.1 + 0.1 * (0.5 + 0.5 * Math.sin(this.time * 9));
+      this.mat.emissive.setRGB(g * 1.2, g * 0.8, 0);
+    }
+    else this.mat.emissive.setRGB(f, f, f);
+    const fade = this.hidden > 0 ? (this.local ? 0.35 : 0.08) : 1;
+    if (fade !== this.fadeA) this.setFade(fade);
+    if (this.ropeTo) {
+      this.root.updateMatrixWorld(true);
+      const h = this.handR.getWorldPosition(_a);
+      _b.subVectors(this.ropeTo, h);
+      const len = _b.length() || 0.001;
+      this.rope.position.copy(h).addScaledVector(_b, 0.5);
+      this.rope.quaternion.setFromUnitVectors(UPV, _b.divideScalar(len));
+      this.rope.scale.set(1, len, 1);
+      this.rope.visible = true;
+    } else this.rope.visible = false;
     const ghosting = this.state === 'dash' || this.state === 'chase' || (this.state === 'skill' && this.skill && this.skill.ghost) || this.ghostNet;
     if (ghosting && (this.ghostT -= dt) <= 0) {
       this.ghostT = this.state === 'dash' ? 0.035 : 0.025;
@@ -1005,6 +1097,8 @@ export class Fighter {
       iv: this.invuln > 0 ? 1 : 0, tr: this.trailOn ? 1 : 0,
       gh: this.state === 'skill' && this.skill && this.skill.ghost ? 1 : 0,
       at: this.state === 'attack' && this.atk ? this.atk.ph : -1,
+      hd: this.hidden > 0 ? 1 : 0, bf: this.buffT > 0 ? 1 : 0,
+      rp: this.ropeTo ? [r(this.ropeTo.x), r(this.ropeTo.y), r(this.ropeTo.z)] : 0,
     };
   }
 
@@ -1023,6 +1117,9 @@ export class Fighter {
       this.grounded = !!s.g; this.hp = b.hp; this.ko = !!b.ko;
       this.iframes = s.i ? 1 : 0; this.flash = s.f ? 0.05 : 0; this.comboHits = s.ch || 0;
       this.invuln = s.iv ? 1 : 0; this.trailOn = !!s.tr; this.ghostNet = !!s.gh;
+      this.hidden = s.hd ? 1 : 0; this.buffT = s.bf ? 1 : 0;
+      if (Array.isArray(s.rp) && s.rp.length === 3) this.ropeTo = (this._rp || (this._rp = new THREE.Vector3())).set(+s.rp[0] || 0, +s.rp[1] || 0, +s.rp[2] || 0);
+      else this.ropeTo = null;
       // a minimal attack record, so "is this attack active?" checks (grab, AI) still work
       this.atk = s.st === 'attack' && s.at >= 0 ? { ph: s.at, puppet: true } : null;
       for (let i = 0; i < this.cur.length; i++) {
@@ -1051,6 +1148,7 @@ export class Fighter {
     this.hp = this.maxHp; this.ko = false; this.comboHits = 0;
     this.chaseT = 0; this.iframes = 0; this.invuln = 0; this.armor = false; this.mantle = null; this.flipT = -1;
     this.cd = [0, 0];
+    this.hidden = 0; this.buffT = 0; this.ambushT = 0; this.counterT = 0; this.counterFoe = null; this.ropeTo = null;
     this.resetAir();
     for (const k in this.buf) this.buf[k] = 0;
     this.cur.set(this.idle);
@@ -1058,4 +1156,4 @@ export class Fighter {
   }
 }
 
-const _a = new THREE.Vector3(), _b = new THREE.Vector3();
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), UPV = new THREE.Vector3(0, 1, 0);

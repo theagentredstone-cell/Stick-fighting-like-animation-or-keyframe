@@ -29,6 +29,18 @@ export class AI {
     this.t += dt; this.planT -= dt; this.restT -= dt;
     if (me.ko || foe.ko) return out;
 
+    // the player vanished in smoke: wander around where they were last seen
+    if (foe.hidden > 0 && me.state !== 'launched') {
+      if (!this.lost) { this.lost = true; this.seenAt = { x: foe.pos.x, z: foe.pos.z }; this.reaction = null; this.guardUntil = 0; }
+      if (me.state === 'move' || me.state === 'guard') {
+        const tx = this.seenAt.x + Math.cos(this.t * 1.7) * 3, tz = this.seenAt.z + Math.sin(this.t * 1.3) * 3;
+        const ddx = tx - me.pos.x, ddz = tz - me.pos.z, l = Math.hypot(ddx, ddz) || 1;
+        if (l > 0.6) { out.mx = (ddx / l) * 0.5; out.mz = (ddz / l) * 0.5; }
+      }
+      return out;
+    }
+    this.lost = false;
+
     const dx = foe.pos.x - me.pos.x, dz = foe.pos.z - me.pos.z;
     const d = Math.hypot(dx, dz) || 0.001, dy = foe.pos.y - me.pos.y;
     const ux = dx / d, uz = dz / d;

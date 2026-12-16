@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Stick fighter prototype</title>
-<meta name="claude:search" content="A 3D stick figure fighting game prototype that runs in the browser with touch controls, keyboard or a game controller. Pick a Brawler, Ninja (karate or katana) or Knight class, each with its own fighting style, two skills and an ultimate, then fight a red stick figure that fights back or a friend online with a room code. Combos, parries, chase moves, wall runs and a movable button layout in a graph-paper arena under a cinematic third-person camera. Similar to arena brawlers and class-based action games.">
+<meta name="claude:search" content="A 3D stick figure fighting game prototype that runs in the browser with touch controls, keyboard or a game controller. Pick a Brawler, Ninja (karate or katana) or Knight class, each with its own fighting style, two skills and an ultimate, level each class up by winning rounds and spend points in its skill tree to unlock perks and new skills, then fight a red stick figure that fights back or a friend online with a room code. Combos, parries, chase moves, wall runs and a movable button layout in a graph-paper arena under a cinematic third-person camera. Similar to arena brawlers and class-based action games.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -156,19 +156,53 @@ kbd{font:800 12px Nunito,sans-serif;border:1.5px solid currentColor;border-radiu
 #err{color:var(--red);font-weight:700}
 details{margin-top:14px}
 summary{font-weight:800;cursor:pointer;min-height:32px}
+/* levels, XP, skills screen */
+#xpToast{position:fixed;left:50%;top:calc(84px + env(safe-area-inset-top));transform:translateX(-50%);background:#f2b705;color:#15171f;border:2px solid #15171f;font:800 14px Nunito,sans-serif;padding:6px 14px;border-radius:999px;opacity:0;pointer-events:none;white-space:nowrap;transition:opacity .25s}
+#xpToast.show{opacity:1}
+.clsCard .lvl{font:800 12px Nunito,sans-serif;vertical-align:middle;border:1.5px solid currentColor;border-radius:6px;padding:0 5px;margin-left:4px}
+.skc button{flex:1 1 0;font-size:14px}
+.lv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;align-items:center;margin:12px 0 4px}
+.lv strong{font:400 24px/1.1 'Permanent Marker',cursive}
+.lv span{justify-self:end;font-weight:800;color:var(--blue)}
+.xp{grid-column:1/-1;display:block;height:12px;border:2px solid var(--line);border-radius:7px;overflow:hidden}
+.xp b{display:block;height:100%;width:0;background:#f2b705}
+.lv small{grid-column:1/-1;color:var(--soft);font-size:13px}
+.seg.eq{flex-wrap:wrap}
+.seg.eq button{flex:1 1 auto}
+.tree{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}
+.branch h3{margin:0 0 6px;font-size:15px;font-weight:800;text-align:center}
+.node{display:grid;gap:1px;width:100%;min-height:58px;margin-bottom:6px;padding:6px 4px;border:2px solid var(--line);border-radius:10px;background:transparent;text-align:center;font-size:13px;font-weight:800;line-height:1.15;align-content:center}
+.node small{font-weight:700;font-size:11px;color:var(--soft)}
+.node .pips{letter-spacing:2px;font-size:11px}
+.node.own{background:color-mix(in srgb,var(--blue) 18%,transparent)}
+.node.full{background:var(--blue);color:#fff}
+.node.full small{color:#e6ecff}
+.node.locked{opacity:.5;border-style:dashed}
+.node.active{border-radius:20px}
+.node.sel{outline:3px solid #f2b705;outline-offset:1px}
+.lv .sm{grid-column:2;justify-self:end;min-height:40px;font-size:14px;padding:0 12px;border-radius:10px}
+.lv small{grid-column:1!important}
+.skfoot .nodeInfo{font-size:14px;line-height:1.35}
+.skfoot .nodeInfo p{margin:0}
+.skfoot .nodeInfo b{font-weight:800}
+.skfoot .nodeInfo .why{color:var(--red);font-weight:700}
+.skfoot .row{margin-top:8px;flex-wrap:nowrap}
+.skfoot .row button{flex:1 1 0;padding:0 10px;font-size:16px}
+.skfoot .primary:disabled{cursor:not-allowed;opacity:.45}
 @media (prefers-reduced-motion:reduce){#combo.pop b,#callout.pop,.tb.cue,#bUlt.ready{animation:none}#callout.pop{opacity:1}}
 </style>
 </head>
 <body>
 <canvas id="game"></canvas>
 
-<div class="chip">Prototype 4.1 · training<span id="fps"></span></div>
+<div class="chip">Prototype 5 · training<span id="fps"></span></div>
 <div id="bars">
-  <div class="bar p"><div class="lbl"><span>You</span><small id="winsP"></small></div><i><em id="hpPt"></em><b id="hpP"></b></i></div>
+  <div class="bar p"><div class="lbl"><span id="nameP">You</span><small id="winsP"></small></div><i><em id="hpPt"></em><b id="hpP"></b></i></div>
   <div class="bar f"><div class="lbl"><span id="nameF">Red</span><small id="winsF"></small></div><i><em id="hpFt"></em><b id="hpF"></b></i></div>
 </div>
 <div id="mode"></div>
 <div id="hint">Dash or Jump to chase!</div>
+<div id="xpToast"></div>
 <button id="gear" class="ui" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>
 <div id="combo"><b id="hits">0</b><span>hits</span><small id="dmg"></small></div>
 <div id="callout"></div>
@@ -198,7 +232,7 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
 <div id="start" class="overlay ui">
   <div class="card">
     <h1>Stick <em>fighter</em></h1>
-    <p>Prototype 4.1: pick a class. Each has its own fighting style, two skills on a cooldown and an Ultimate that charges as you fight. The Ninja can fight with karate or a katana. Fight Red or a friend online. Turn your phone sideways for the best view.</p>
+    <p>Prototype 5: skill trees. Pick a class; each has its own fighting style, two skills and an Ultimate. Win rounds to level your class up, then spend points in <b>Skills</b> on perks and new skills. Fight Red or a friend online. Turn your phone sideways for the best view.</p>
     <p id="startMsg" class="err" hidden></p>
     <h2>Pick your class</h2>
     <div id="classes" class="classes"></div>
@@ -233,11 +267,12 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
       <li><b>Ninja</b>: Kunai, Shadow Step (teleport behind them). Karate: 5-hit chop and kick chain, Ultimate Thousand Strikes. Katana: Ultimate Thousand Cuts</li>
       <li><b>Knight</b>: Shield Bash (breaks guard), Whirlwind (shrugs off light hits), Ultimate Judgment</li>
       <li><b>Guard just as a hit lands</b>: parry. <b>Dash through an attack</b>: dodge</li>
+      <li><b>Skills</b>: rounds against Red and online rounds give XP. Each level is a point for your class's tree: perks, upgrades and two new skills per class (Shoulder Charge, Suplex, Smoke Bomb, Grappling Hook, War Cry, Lance Charge)</li>
       <li><b>Getting juggled? Press Jump</b> to recover in the air</li>
       <li><b>Jump at a wall while holding toward it</b>: run up it, then wall jump</li>
     </ul>
     <p id="err" hidden></p>
-    <div class="row sticky"><button id="go" class="primary" disabled>Loading…</button><button id="online" class="ghost">Play online</button></div>
+    <div class="row sticky"><button id="go" class="primary" disabled>Loading…</button><button id="online" class="ghost">Play online</button><button id="skillsBtn" class="ghost">Skills</button></div>
   </div>
 </div>
 
@@ -246,16 +281,19 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
     <h1>Settings</h1>
     <div class="setting"><span>Your class</span><div class="seg"><button data-set="cls" data-val="brawler">Brawler</button><button data-set="cls" data-val="ninja">Ninja</button><button data-set="cls" data-val="knight">Knight</button></div></div>
     <div id="wpnRows"></div>
+    <div class="setting"><span>Skills and level</span><button id="menuSkills" class="ghost">Skills</button></div>
     <div class="setting"><span>Touch buttons</span><button id="editLayout" class="ghost">Edit button layout</button></div>
     <div class="setting"><span>Camera motion</span><div class="seg"><button data-set="cam" data-val="calm">Calm</button><button data-set="cam" data-val="normal">Normal</button><button data-set="cam" data-val="wild">Wild</button></div></div>
     <div class="setting"><span>Screen shake</span><div class="seg"><button data-set="shake" data-val="on">On</button><button data-set="shake" data-val="off">Off</button></div></div>
     <div id="onlineSet" hidden>
       <div class="setting"><span>Online match</span><div class="seg"><button data-match="practice">Practice</button><button data-match="rounds">Real rounds</button></div></div>
-      <p id="hostOnly" class="note">Only the host can switch this.</p>
+      <div class="setting"><span>Levels</span><div class="seg"><button data-fair="off">Count</button><button data-fair="on">Fair fight</button></div></div>
+      <p id="hostOnly" class="note">Only the host can switch these.</p>
     </div>
     <div id="soloSet">
     <div class="setting"><span>Opponent</span><div class="seg"><button data-set="opp" data-val="fight">Fights back</button><button data-set="opp" data-val="stand">Dummy</button><button data-set="opp" data-val="wander">Wanders</button></div></div>
     <div class="setting"><span>Difficulty</span><div class="seg"><button data-set="diff" data-val="easy">Easy</button><button data-set="diff" data-val="normal">Normal</button><button data-set="diff" data-val="hard">Hard</button></div></div>
+    <div class="setting"><span>Red's level</span><div class="seg"><button data-set="match" data-val="off">Level 1</button><button data-set="match" data-val="on">Match my level</button></div></div>
     <div class="setting"><span>Red's class</span><div class="seg"><button data-set="foeCls" data-val="random">Random</button><button data-set="foeCls" data-val="brawler">Brawler</button><button data-set="foeCls" data-val="ninja">Ninja</button><button data-set="foeCls" data-val="knight">Knight</button></div></div>
     </div>
     <div class="setting"><span>Sound</span><div class="seg"><button data-set="sound" data-val="on">On</button><button data-set="sound" data-val="off">Off</button></div></div>
@@ -270,11 +308,25 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
         <li><b>Ninja</b>: Kunai, Shadow Step (teleport behind them). Karate: 5-hit chop and kick chain, Ultimate Thousand Strikes. Katana: Ultimate Thousand Cuts</li>
         <li><b>Knight</b>: Shield Bash (breaks guard), Whirlwind (shrugs off light hits), Ultimate Judgment</li>
         <li><b>Guard just as a hit lands</b>: parry. <b>Dash through an attack</b>: dodge</li>
-        <li><b>Getting juggled? Press Jump</b> to recover in the air</li>
+        <li><b>Skills</b>: rounds against Red and online rounds give XP. Each level is a point for your class's tree: perks, upgrades and two new skills per class (Shoulder Charge, Suplex, Smoke Bomb, Grappling Hook, War Cry, Lance Charge)</li>
+      <li><b>Getting juggled? Press Jump</b> to recover in the air</li>
         <li><b>Jump at a wall while holding toward it</b>: run up it, then wall jump</li>
       </ul>
     </details>
     <div class="row sticky"><button id="resume" class="primary">Resume</button><button id="reset" class="ghost">Restart</button><button id="leave" class="ghost" hidden>Leave match</button></div>
+  </div>
+</div>
+
+<div id="skills" class="overlay ui" hidden>
+  <div class="card">
+    <h1>Skills</h1>
+    <div id="skCls" class="seg skc" role="group" aria-label="Class"></div>
+    <div class="lv"><strong id="skLv"></strong><span id="skPts"></span><i class="xp"><b id="skXp"></b></i><small id="skXpT"></small><button id="skReset" class="ghost sm">Reset points</button></div>
+    <div class="setting"><span>Skill 1</span><div id="eq0" class="seg eq"></div></div>
+    <div class="setting"><span>Skill 2</span><div id="eq1" class="seg eq"></div></div>
+    <p class="note">Ultimate: <b id="skUlt"></b>. Earn XP by finishing rounds against Red (more on Hard and for wins), online rounds and waves. Each level gives 1 point; later skills in a branch need points in the earlier ones.</p>
+    <div id="tree" class="tree"></div>
+    <div class="sticky skfoot"><div id="nodeInfo" class="nodeInfo"></div><div class="row"><button id="skAdd" class="primary" hidden>Add point</button><button id="skDel" class="ghost" hidden>Remove</button><button id="skDone" class="primary">Done</button></div></div>
   </div>
 </div>
 

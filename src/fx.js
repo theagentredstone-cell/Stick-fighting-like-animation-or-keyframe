@@ -37,7 +37,31 @@ export class FX {
       return { m, life: 0, dur: 0.4, r: 2 };
     });
     this.si = 0;
+    // soft smoke clouds (Smoke Bomb, spawn puffs)
+    const puffGeo = new THREE.IcosahedronGeometry(1, 1);
+    this.puffs = Array.from({ length: 14 }, () => {
+      const m = new THREE.Mesh(puffGeo, new THREE.MeshBasicMaterial({ color: 0x3a3d46, transparent: true, depthWrite: false }));
+      m.visible = false; m.renderOrder = 4; scene.add(m);
+      return { m, life: 0, dur: 1, s: 1, v: new THREE.Vector3() };
+    });
+    this.pi = 0;
     this.ghostSets = new Map();
+    this.budget = 1; // particle multiplier: wave mode lowers it when many enemies are around
+  }
+
+  // a puff of smoke: n soft balls that swell and fade
+  puff(x, y, z, size = 1, n = 6, color = 0x3a3d46, dur = 1.1) {
+    for (let i = 0; i < n; i++) {
+      const p = this.puffs[this.pi];
+      this.pi = (this.pi + 1) % this.puffs.length;
+      const a = Math.random() * Math.PI * 2, r = Math.random() * 0.6 * size;
+      p.m.position.set(x + Math.cos(a) * r, y + Math.random() * 0.8 * size, z + Math.sin(a) * r);
+      p.v.set(Math.cos(a) * 0.8, 0.4 + Math.random() * 0.6, Math.sin(a) * 0.8);
+      p.m.material.color.setHex(color);
+      p.s = size * (0.55 + Math.random() * 0.4);
+      p.life = p.dur = dur * (0.75 + Math.random() * 0.5);
+      p.m.visible = true;
+    }
   }
 
   // a ground shockwave that grows out to radius r
@@ -65,6 +89,7 @@ export class FX {
 
   // burst of ink droplets flying along (dx,dz)
   splash(x, y, z, dx, dz, color, n, power = 1) {
+    n = Math.max(1, Math.round(n * this.budget));
     for (let i = 0; i < n; i++) {
       const d = this.drops.find((p) => p.life <= 0) || this.drops[(Math.random() * this.drops.length) | 0];
       d.m.position.set(x, y, z);
@@ -164,6 +189,15 @@ export class FX {
       s.m.scale.setScalar(0.2 + s.r * Math.sqrt(k));
       s.m.material.opacity = (1 - k) * 0.85;
       if (s.life <= 0) s.m.visible = false;
+    }
+    for (const p of this.puffs) {
+      if (p.life <= 0) continue;
+      p.life -= realDt;
+      const k = 1 - Math.max(0, p.life) / p.dur;
+      p.m.position.addScaledVector(p.v, realDt);
+      p.m.scale.setScalar(p.s * (0.4 + 0.9 * Math.sqrt(k)));
+      p.m.material.opacity = (1 - k) * 0.55;
+      if (p.life <= 0) p.m.visible = false;
     }
     for (const r of this.rings) {
       if (r.life <= 0) continue;

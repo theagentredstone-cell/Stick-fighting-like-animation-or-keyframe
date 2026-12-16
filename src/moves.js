@@ -124,5 +124,12 @@ export const MOVES = {
   whirl: { dmg: 3, kb: [3, 2], stun: 0.36, shake: 0.15, r: 2.1, blade: true },
   whirlEnd: { dmg: 6, kb: [9, 6], launch: true, shake: 0.45, r: 2.2, blade: true },
   judgment: { dmg: 20, kb: [6, 15], launch: true, shake: 0.85, r: 4.5 },
+  // ---------- skill tree abilities ----------
+  shoulder: { dmg: 9, kb: [14, 6], launch: true, shake: 0.5, r: 0.8 },
+  suplexSlam: { dmg: 12, kb: [-3, -20], launch: true, slam: true, unblockable: true, grab: true, shake: 0.7, r: 1 },
+  hookPull: { dmg: 3, kb: [-13, 7], launch: true, shake: 0.25, r: 0.6 },
+  lance: { dmg: 12, kb: [16, 8], launch: true, guardBreak: true, shake: 0.6, r: 0.85, blade: true },
 };
+// Riposte (Knight tree): a quick slash straight out of a parry
+MOVES.riposte = { ...MOVES.kslash2, t: [0.03, 0.08, 0.2], dmg: 8, kb: [9, 9], launch: true, lunge: 10, shake: 0.45, next: null, stun: undefined };
 for (const k in MOVES) MOVES[k].name = k;

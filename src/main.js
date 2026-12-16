@@ -9,12 +9,15 @@ import { CLASSES, CLASS_IDS, loadout, weaponIds } from './classes.js';
 import { ABILITIES, Projectiles } from './abilities.js';
 import { Layout } from './layout.js';
 import { Net, SnapBuffer, cleanCode, friendly, onlineBlockedHere, GITHUB_URL } from './net.js';
+import { Progress } from './progress.js';
+import { computeBuild, randomBuild, sanitize, MAX_LEVEL } from './tree.js';
+import { SkillsUI } from './skillsui.js';
 
 const $ = (id) => document.getElementById(id);
 const BLUE = 0x2f5bd8, RED = 0xd23a2f, INK = 0x15171f;
 
 // ---------- settings (remembered on this device) ----------
-const settings = { cam: 'normal', shake: 'on', opp: 'fight', diff: 'normal', sound: 'on', quality: 'high', cls: 'brawler', foeCls: 'random', wpn: {} };
+const settings = { cam: 'normal', shake: 'on', opp: 'fight', diff: 'normal', sound: 'on', quality: 'high', cls: 'brawler', foeCls: 'random', wpn: {}, match: 'off' };
 try {
   const saved = JSON.parse(localStorage.getItem('sf-settings') || '{}');
   delete saved.dummy; // replaced by "opp" in prototype 2
@@ -27,9 +30,27 @@ const myWeapon = (id = settings.cls) => settings.wpn[id];
 const myLoadout = () => loadout(settings.cls, myWeapon());
 const randomOf = (a) => a[(Math.random() * a.length) | 0];
 
+// ---------- levels and skill trees (saved per device) ----------
+const progress = new Progress();
+// my build for a class: level, bought nodes, equipped skills. Online "fair fight" ignores levels.
+function myBuild(id = settings.cls) {
+  const e = progress.entry(id);
+  return computeBuild(id, loadout(id, myWeapon(id)), { level: progress.level(id), nodes: e.nodes, eq: e.eq, fair: online.on && online.fair });
+}
+// an AI build: level 1, or my level with a random build when "Match my level" is on
+function aiBuild(lo) {
+  if (settings.match !== 'on') return computeBuild(lo.id, lo, { level: 1 });
+  const lv = progress.level(settings.cls);
+  const nodes = randomBuild(lo.id, lv);
+  const b = computeBuild(lo.id, lo, { level: lv, nodes });
+  const pool = b.avail.slice();
+  const s1 = randomOf(pool), s2 = randomOf(pool.filter((a) => a !== s1));
+  return computeBuild(lo.id, lo, { level: lv, nodes, eq: Math.random() < 0.6 ? [s1, s2] : null });
+}
+
 // ---------- online state ----------
 let net = null; // the current match connection, or null when playing solo
-const online = { on: false, host: false, practice: true, seq: 0, sendAcc: 0, hitId: 0, pending: new Map() };
+const online = { on: false, host: false, practice: true, fair: false, seq: 0, sendAcc: 0, hitId: 0, pending: new Map() };
 const snaps = new SnapBuffer();
 const isOnline = () => online.on;
 // can fighters lose the round right now?
@@ -53,6 +74,7 @@ buildArena(scene, world);
 const fx = new FX(scene, world);
 const sfx = new Sfx();
 const player = new Fighter(scene, { color: BLUE, accent: INK, cls: myLoadout() });
+player.local = true;
 const foe = new Fighter(scene, { color: RED, accent: INK, cls: loadout('brawler') });
 player.onGhost = foe.onGhost = (f) => fx.ghost(f);
 player.trail = new Trail(scene); foe.trail = new Trail(scene);
@@ -78,7 +100,8 @@ function setColors(guest) {
 
 // ---------- HUD ----------
 const comboEl = $('combo'), hitsEl = $('hits'), dmgEl = $('dmg'), calloutEl = $('callout');
-const hint = $('hint'), bJump = $('bJump'), bDash = $('bDash'), modeEl = $('mode'), foeName = $('nameF');
+const hint = $('hint'), bJump = $('bJump'), bDash = $('bDash'), modeEl = $('mode'), foeName = $('nameF'), meName = $('nameP');
+const xpToastEl = $('xpToast');
 const bars = {
   p: { fill: $('hpP'), trail: $('hpPt'), wins: $('winsP'), last: -1 },
   f: { fill: $('hpF'), trail: $('hpFt'), wins: $('winsF'), last: -1 },
@@ -146,8 +169,8 @@ function drawWins() {
   bars.f.wins.textContent = '●'.repeat(round.winsF);
 }
 function drawMode() {
-  modeEl.textContent = online.practice ? 'Practice: no damage' : `Round ${round.n}`;
-  foeName.textContent = online.on ? 'Friend' : 'Red';
+  modeEl.textContent = (online.practice ? 'Practice: no damage' : `Round ${round.n}`) + (online.fair ? ' · fair fight' : '');
+  drawNames();
   document.body.classList.toggle('online', online.on);
   document.body.classList.toggle('fight', fighting() || online.on);
   $('soloSet').hidden = online.on;
@@ -159,21 +182,51 @@ function drawMode() {
     b.setAttribute('aria-pressed', String((b.dataset.match === 'practice') === online.practice));
     b.disabled = !online.host;
   }
+  for (const b of document.querySelectorAll('[data-fair]')) {
+    b.setAttribute('aria-pressed', String((b.dataset.fair === 'on') === online.fair));
+    b.disabled = !online.host;
+  }
+}
+function drawNames() {
+  meName.textContent = `You · Lv ${player.level}`;
+  foeName.textContent = `${online.on ? 'Friend' : 'Red'} · Lv ${foe.level}`;
+}
+let xpToastT = 0;
+function xpToast(text) {
+  xpToastEl.textContent = text;
+  xpToastEl.classList.remove('show'); void xpToastEl.offsetWidth; xpToastEl.classList.add('show');
+  xpToastT = 2.4;
+}
+// XP for my current class; a "Level up!" callout follows the round's own callout
+let levelUpT = 0, levelUpText = '';
+function grantXP(xp, why = '') {
+  if (xp <= 0) return;
+  const r = progress.addXP(settings.cls, xp);
+  xpToast(`+${xp} XP${why ? ` · ${why}` : ''}`);
+  if (r.gained) { levelUpText = `Level up! ${myLoadout().name} ${r.after}`; levelUpT = 1.4; }
+  renderClasses();
+}
+const roundStats = { dmg: 0 };
+// XP for a finished round against the AI or a friend (not dummies, not practice)
+function awardRound(won) {
+  const counts = online.on ? !online.practice : settings.opp === 'fight';
+  if (!counts) return;
+  const mul = online.on ? 1 : ({ easy: 0.75, normal: 1, hard: 1.5 }[settings.diff] || 1);
+  grantXP(Math.round((25 + (won ? 35 : 0) + roundStats.dmg * 0.4) * mul), won ? 'round won' : 'round');
 }
 
 function resetPositions() {
-  const mine = myLoadout();
-  if (player.cls.key !== mine.key) { player.setClass(mine); labelSkills(); }
+  player.setClass(myLoadout(), myBuild()); labelSkills();
   if (online.on) {
-    const fl = loadout(foeOnline.c, foeOnline.w);
-    if (foe.cls.key !== fl.key) foe.setClass(fl);
+    foe.setClass(loadout(foeOnline.c, foeOnline.w), foeOnlineBuild());
   } else {
     // Red's class (and, for classes with a choice, a random weapon)
     const want = settings.foeCls === 'random' ? randomOf(CLASS_IDS) : settings.foeCls;
     const ws = weaponIds(want);
     const fl = loadout(want, ws.length ? randomOf(ws) : null);
-    if (foe.cls.key !== fl.key) foe.setClass(fl);
+    foe.setClass(fl, aiBuild(fl));
   }
+  roundStats.dmg = 0;
   if (online.on) {
     // symmetrical spawns facing each other: host at +z, guest at -z
     const z = online.host ? 4 : -4;
@@ -276,8 +329,8 @@ const game = {
     let dx = target.pos.x - att.pos.x, dz = target.pos.z - att.pos.z;
     const l = Math.hypot(dx, dz);
     if (l < 0.01) { dx = Math.sin(att.yaw); dz = Math.cos(att.yaw); } else { dx /= l; dz /= l; }
-    // later hits in a long combo do less damage
-    const dmg = m.dmg * Math.max(0.4, 1 - 0.07 * target.comboHits);
+    // later hits in a long combo do less damage; levels, tree perks and buffs scale it
+    const dmg = m.dmg * Math.max(0.4, 1 - 0.07 * target.comboHits) * att.dmgOut(target, m);
 
     if (online.on) {
       // My hit on my friend: I decide it landed, they decide hit / block / parry on their side.
@@ -289,15 +342,19 @@ const game = {
       net.send({ t: 'hit', id, mv: m.name, dx, dz, dmg, x, y, z });
       att.gainUlt(guess === 'block' ? dmg * 0.3 : dmg);
       if (guess === 'block') fxBlock(x, y, z);
-      else { countCombo(dmg); fxHit(target, m, x, y, z, dx, dz, true); }
+      else { countCombo(dmg); roundStats.dmg += dmg; fxHit(target, m, x, y, z, dx, dz, true); }
       return guess;
     }
 
     const res = target.receive(m, dx, dz, dmg, fighting());
-    if (res === 'parry') { att.stagger(-dx, -dz); fxParry(target, x, y, z); return res; }
+    if (res === 'parry') {
+      att.stagger(-dx, -dz); fxParry(target, x, y, z);
+      if (target.mods.counter) { target.counterT = 0.12; target.counterFoe = att; }
+      return res;
+    }
     if (res === 'block') { att.gainUlt(dmg * 0.3); fxBlock(x, y, z); return res; }
     att.gainUlt(dmg);
-    if (att === player) countCombo(dmg);
+    if (att === player) { countCombo(dmg); roundStats.dmg += dmg; }
     fxHit(target, m, x, y, z, dx, dz, att === player);
     if (target.brokeGuard) callout('Guard break!', colorOf(att));
     if (target.ko) knockout(target);
@@ -351,6 +408,14 @@ const game = {
     fxShock(x, y, z, r, big);
     if (online.on && f === player) net.send({ t: 'fx', k: 'shock', p: [x, y, z], r, big: !!big });
   },
+  smoke(f) {
+    fxSmoke(f);
+    if (online.on && f === player) net.send({ t: 'fx', k: 'smoke' });
+  },
+  cry(f) {
+    fxCry(f);
+    if (online.on && f === player) net.send({ t: 'fx', k: 'cry' });
+  },
   blink(f, from) {
     fx.ghost(f);
     fxBlink(from, f.pos);
@@ -386,6 +451,18 @@ function fxShock(x, y, z, r, big) {
   cam.addTrauma(big ? 0.75 : 0.4);
   sfx.play('shock');
 }
+function fxSmoke(f) {
+  fx.puff(f.pos.x, f.pos.y + 0.3, f.pos.z, 1.6, 9);
+  fx.ring(f.pos.x, f.pos.y + 1, f.pos.z, 1.4, 0x3a3d46);
+  sfx.play('blink');
+}
+function fxCry(f) {
+  fx.ring(f.pos.x, f.pos.y + 1.2, f.pos.z, 2.4, 0xf2b705);
+  fx.shock(f.pos.x, f.pos.y, f.pos.z, 3, false);
+  cam.addTrauma(0.25);
+  sfx.play('ult');
+  callout('War Cry!', colorOf(f));
+}
 function fxBlink(from, to) {
   fx.ring(from.x, from.y + 1, from.z, 1.3);
   fx.ring(to.x, to.y + 1, to.z, 1.3);
@@ -410,14 +487,15 @@ function knockout(f) {
   sfx.play('ko');
   callout(f === foe ? 'K.O.! You win' : 'K.O.!', f === foe ? colorOf(player) : colorOf(foe), true);
   if (online.on && f === player) net.send({ t: 'ko' });
+  awardRound(f !== player);
 }
 
 // ---------- online: messages from my friend ----------
 function onNetMsg(m) {
   if (!m || typeof m !== 'object') return;
   switch (m.t) {
-    case 'cls': // my friend's class and weapon
-      setFoeOnline(m.c, m.w);
+    case 'cls': // my friend's class, weapon, level and build
+      setFoeOnline(m.c, m.w, m.lv, m.nd, m.eq);
       break;
     case 'grab': { // my friend grabbed me: get held where they say, unless I'm dodging
       const p = Array.isArray(m.p) ? m.p.map((v) => +v || 0) : null;
@@ -425,15 +503,16 @@ function onNetMsg(m) {
       break;
     }
     case 'hello': // guest says hi; host sends the match setup
-      if (typeof m.c === 'string' && CLASSES[m.c]) setFoeOnline(m.c, m.w);
+      if (typeof m.c === 'string' && CLASSES[m.c]) setFoeOnline(m.c, m.w, m.lv, m.nd, m.eq);
       if (online.host) {
-        net.send({ t: 'round', n: round.n, practice: online.practice, wins: [0, 0] });
+        net.send({ t: 'round', n: round.n, practice: online.practice, fair: online.fair, wins: [0, 0] });
         startRound();
       }
       break;
     case 'round': // host starts a round (or switches practice / real rounds)
       if (!online.host) {
         online.practice = !!m.practice;
+        online.fair = !!m.fair;
         round.n = m.n | 0 || 1;
         const w = Array.isArray(m.wins) ? m.wins : [0, 0];
         round.winsP = w[1] | 0; round.winsF = w[0] | 0;
@@ -452,7 +531,10 @@ function onNetMsg(m) {
       if (grabbedOk && (player.hittable() || player.state === 'grabbed') && !round.over) {
         const dmg = online.practice ? 0 : Math.min(30, Math.max(0, num(m.dmg)));
         res = player.receive(mv, dx / len, dz / len, dmg, !online.practice);
-        if (res === 'parry') fxParry(player, x, y, z);
+        if (res === 'parry') {
+          fxParry(player, x, y, z);
+          if (player.mods.counter) { player.counterT = 0.12; player.counterFoe = foe; }
+        }
         else if (res === 'block') fxBlock(x, y, z);
         else {
           fxHit(player, mv, x, y, z, dx / len, dz / len, false);
@@ -488,6 +570,8 @@ function onNetMsg(m) {
         const [x, y, z] = m.p.map((v) => +v || 0);
         fxBlink({ x, y, z }, foe.pos);
       } else if (m.k === 'gbreak') callout('Guard break!', colorOf(player));
+      else if (m.k === 'smoke') fxSmoke(foe);
+      else if (m.k === 'cry') fxCry(foe);
       break;
     case 'ko': // my friend got knocked out
       foe.ko = true;
@@ -504,7 +588,14 @@ function hostSetPractice(on) {
   if (!online.on || !online.host || online.practice === on) return;
   online.practice = on;
   round.n = 1; round.winsP = round.winsF = 0; drawWins();
-  net.send({ t: 'round', n: 1, practice: on, wins: [0, 0] });
+  net.send({ t: 'round', n: 1, practice: on, fair: online.fair, wins: [0, 0] });
+  startRound();
+}
+function hostSetFair(on) {
+  if (!online.on || !online.host || online.fair === on) return;
+  online.fair = on;
+  round.n = 1; round.winsP = round.winsF = 0; drawWins();
+  net.send({ t: 'round', n: 1, practice: online.practice, fair: on, wins: [0, 0] });
   startRound();
 }
 
@@ -560,7 +651,7 @@ addEventListener('resize', fit);
 applyQuality();
 fit();
 
-let lastOpp = settings.opp, lastDiff = settings.diff, lastFoeCls = settings.foeCls;
+let lastOpp = settings.opp, lastDiff = settings.diff, lastFoeCls = settings.foeCls, lastMatch = settings.match;
 function applySettings() {
   cam.preset = CAM_PRESETS[settings.cam] || CAM_PRESETS.normal;
   cam.shakeOn = settings.shake === 'on';
@@ -588,8 +679,8 @@ function openMenu() {
 function closeMenu() {
   menuEl.hidden = true;
   game.paused = false; input.enabled = true;
-  if (!online.on && (settings.opp !== lastOpp || settings.diff !== lastDiff || settings.foeCls !== lastFoeCls)) {
-    lastOpp = settings.opp; lastDiff = settings.diff; lastFoeCls = settings.foeCls;
+  if (!online.on && (settings.opp !== lastOpp || settings.diff !== lastDiff || settings.foeCls !== lastFoeCls || settings.match !== lastMatch)) {
+    lastOpp = settings.opp; lastDiff = settings.diff; lastFoeCls = settings.foeCls; lastMatch = settings.match;
     round.winsP = round.winsF = 0; round.n = 1; drawWins();
     startRound();
   }
@@ -623,6 +714,9 @@ menuEl.addEventListener('click', (e) => {
   }
   const mb = e.target.closest('[data-match]');
   if (mb && !mb.disabled) hostSetPractice(mb.dataset.match === 'practice');
+  const fb = e.target.closest('[data-fair]');
+  if (fb && !fb.disabled) hostSetFair(fb.dataset.fair === 'on');
+  if (e.target.closest('#menuSkills')) { menuEl.hidden = true; skillsFrom = 'menu'; skillsUI.open(settings.cls); }
   if (e.target === menuEl) closeMenu();
 });
 addEventListener('keydown', (e) => {
@@ -715,7 +809,7 @@ joinBtn.addEventListener('click', () => {
 
 function beginOnline(asHost) {
   clearTimeout(joinTimer);
-  online.on = true; online.host = asHost; online.practice = true;
+  online.on = true; online.host = asHost; online.practice = true; online.fair = false;
   online.seq = 0; online.pending.clear();
   round.n = 1; round.winsP = round.winsF = 0; round.over = false;
   drawWins();
@@ -725,8 +819,8 @@ function beginOnline(asHost) {
   input.enabled = true;
   resetPositions();
   drawMode();
-  net.send({ t: 'cls', c: settings.cls, w: myWeapon() || null });
-  if (!asHost) net.send({ t: 'hello', v: 4, c: settings.cls, w: myWeapon() || null });
+  net.send(clsMsg('cls'));
+  if (!asHost) net.send({ ...clsMsg('hello'), v: 5 });
   callout('Connected!', '#15171f', true);
 }
 
@@ -734,7 +828,7 @@ function endOnline(message) {
   clearTimeout(joinTimer);
   const was = online.on;
   if (net) { const n = net; net = null; n.close(); }
-  online.on = false; online.pending.clear();
+  online.on = false; online.fair = false; online.pending.clear();
   snaps.clear(); shots.clear();
   foe.puppetMode = false; foe.ghostNet = false; foe.atk = null;
   if (!was && !message) return;
@@ -761,7 +855,7 @@ function renderClasses() {
     const ws = weaponIds(id);
     const toggle = ws.length ? `<div class="seg wpn" role="group" aria-label="${c.name} weapon">${ws.map((w) =>
       `<button data-wpn="${id}" data-val="${w}" aria-pressed="${w === c.weapon}">${CLASSES[id].weapons[w].name}</button>`).join('')}</div>` : '';
-    return `<div class="clsWrap"><button class="clsCard" data-cls="${id}" aria-pressed="${id === settings.cls}"><strong>${c.name}</strong><span class="blurb">${c.blurb}</span><span class="stats">${bars}</span></button>${toggle}</div>`;
+    return `<div class="clsWrap"><button class="clsCard" data-cls="${id}" aria-pressed="${id === settings.cls}"><strong>${c.name} <small class="lvl">Lv ${progress.level(id)}</small></strong><span class="blurb">${c.blurb}</span><span class="stats">${bars}</span></button>${toggle}</div>`;
   }).join('');
 }
 // the same weapon choices in settings, one row per class that has them
@@ -776,9 +870,13 @@ function drawWeaponButtons() {
 }
 // put my current class + weapon on my fighter (mid-match too: health keeps its share)
 function applyMine() {
-  const mine = myLoadout();
-  if (player.cls.key !== mine.key) { player.setClass(mine); labelSkills(); }
-  if (online.on && net) net.send({ t: 'cls', c: settings.cls, w: myWeapon() || null });
+  player.setClass(myLoadout(), myBuild()); labelSkills(); drawNames();
+  if (online.on && net) net.send(clsMsg('cls'));
+}
+// my class, weapon, level and build, for my friend's screen
+function clsMsg(t) {
+  const e = progress.entry(settings.cls);
+  return { t, c: settings.cls, w: myWeapon() || null, lv: progress.level(settings.cls), nd: e.nodes, eq: myBuild().abilities.slice(0, 2) };
 }
 function pickClass(id) {
   if (!CLASSES[id]) return;
@@ -794,10 +892,17 @@ function pickWeapon(id, w) {
   drawWeaponButtons();
   if (id === settings.cls) applyMine();
 }
-function setFoeOnline(c, w) {
-  foeOnline = { c: CLASSES[c] ? c : 'brawler', w: typeof w === 'string' ? w : null };
-  const fl = loadout(foeOnline.c, foeOnline.w);
-  if (foe.cls.key !== fl.key) foe.setClass(fl);
+function setFoeOnline(c, w, lv, nd, eq) {
+  const id = CLASSES[c] ? c : 'brawler';
+  const level = Math.min(MAX_LEVEL, Math.max(1, Math.floor(+lv || 1)));
+  foeOnline = { c: id, w: typeof w === 'string' ? w : null, lv: level,
+    nd: sanitize(id, nd, level), eq: Array.isArray(eq) && eq.length === 2 ? eq.map(String) : null };
+  foe.setClass(loadout(foeOnline.c, foeOnline.w), foeOnlineBuild());
+  drawNames();
+}
+function foeOnlineBuild() {
+  const fo = foeOnline;
+  return computeBuild(fo.c, loadout(fo.c, fo.w), { level: fo.lv || 1, nodes: fo.nd || {}, eq: fo.eq, fair: online.fair });
 }
 classesEl.addEventListener('click', (e) => {
   const w = e.target.closest('[data-wpn]');
@@ -809,6 +914,16 @@ renderClasses();
 drawWeaponButtons();
 pickClass(settings.cls);
 labelSkills();
+
+// ---------- skills screen ----------
+let skillsFrom = 'start';
+const skillsUI = new SkillsUI({
+  progress,
+  loadoutOf: (id) => loadout(id, myWeapon(id)),
+  onChange: (id) => { renderClasses(); if (id === settings.cls) applyMine(); },
+  onClose: () => { if (skillsFrom === 'menu') menuEl.hidden = false; else startEl.hidden = false; },
+});
+$('skillsBtn').addEventListener('click', () => { sfx.unlock(); startEl.hidden = true; skillsFrom = 'start'; skillsUI.open(settings.cls); });
 layout.onDone = () => { menuEl.hidden = false; };
 
 $('ghLink').href = GITHUB_URL;
@@ -900,12 +1015,14 @@ function frame(now) {
       if (!online.on) { round.n++; startRound(); }
       else if (online.host) {
         round.n++;
-        net.send({ t: 'round', n: round.n, practice: online.practice, wins: [round.winsP, round.winsF] });
+        net.send({ t: 'round', n: round.n, practice: online.practice, fair: online.fair, wins: [round.winsP, round.winsF] });
         startRound();
       } else round.t = 0.5; // guest waits for the host
     }
   }
   if (calloutT > 0 && (calloutT -= rdt) <= 0) calloutEl.classList.remove('pop');
+  if (levelUpT > 0 && (levelUpT -= rdt) <= 0) { callout(levelUpText, '#f2b705', true); sfx.play('ult'); }
+  if (xpToastT > 0 && (xpToastT -= rdt) <= 0) xpToastEl.classList.remove('show');
 
   // glow Jump and Dash while a chase is possible
   const c = !game.paused && player.canChase(foe);
@@ -929,4 +1046,4 @@ function frame(now) {
   if (fpsAcc > 0.5) { fpsEl.textContent = `${Math.round(fpsN / fpsAcc)} fps`; fpsAcc = 0; fpsN = 0; }
 }
 requestAnimationFrame(frame);
-window.__sf = { player, foe, dummy: foe, cam, game, input, ai, round, settings, online, layout, shots, CLASSES, pickWeapon, pickClass, get net() { return net; } };
+window.__sf = { player, foe, dummy: foe, cam, game, input, ai, round, settings, online, layout, shots, CLASSES, pickWeapon, pickClass, progress, skillsUI, applyMine, resetPositions, startRound, get net() { return net; } };

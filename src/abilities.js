@@ -18,6 +18,22 @@ const rel = (f, foe) => {
 const LEGS = { lLx: -0.45, lLz: 0.14, kL: 0.6, lRx: 0.35, lRz: 0.16, kR: 0.55 };
 const CROUCH = { bodyY: 0.6, lLx: -1.0, lLz: 0.2, kL: 1.7, lRx: -0.5, lRz: 0.2, kR: 1.5 };
 
+
+// reach out and try to grab: shared by Grab and Suplex. Returns true when the grab connects.
+function reachGrab(f, foe, game, s) {
+  const d = f.dir;
+  if (s.t < 0.16) { f.vel.x = d.x * 6; f.vel.z = d.z * 6; } else f.friction(1 / 60, 12);
+  if (s.t > 0.07 && foe) {
+    const r = rel(f, foe);
+    const busy = foe.state === 'attack' && foe.atk && foe.atk.ph === 1; // loses to attacks
+    if (r.d < 1.45 + f.mods.grabR && Math.abs(r.dy) < 1.2 && foe.hittable() && foe.iframes <= 0 && !busy) {
+      if (game.grab(f, foe)) { s.ht = s.t; f.vel.set(0, 0, 0); game.sfx('block'); return true; }
+    }
+  }
+  if (s.t > 0.3) { s.phase = 'miss'; s.ht = s.t; }
+  return false;
+}
+
 // ---------------- Brawler ----------------
 const PP = {
   hop: pose({ bodyY: 1.0, pitch: -0.15, aLx: -2.9, aLz: 0.3, eL: -0.5, aRx: -2.9, aRz: 0.3, eR: -0.5, lLx: -1.5, kL: 2.0, lRx: -1.2, kR: 1.9 }),
@@ -55,11 +71,12 @@ const pound = {
   land(f, game, s) {
     s.phase = 'recover'; s.rt = s.t; s.grav = 1;
     f.vel.set(0, 0, 0);
-    game.shock(f, f.pos.x, f.pos.y, f.pos.z, 2.6);
-    const foe = f.foeRef;
-    if (foe) {
+    const R = 2.6 * (1 + f.mods.poundR);
+    game.shock(f, f.pos.x, f.pos.y, f.pos.z, R);
+    for (const foe of f.foesNear ? f.foesNear() : [f.foeRef]) {
+      if (!foe) continue;
       const r = rel(f, foe);
-      if (r.d < 2.6 && r.dy > -0.6 && r.dy < 1.8) f.hitDirect(foe, game, 'pound');
+      if (r.d < R && r.dy > -0.6 && r.dy < 1.8) f.hitDirect(foe, game, 'pound');
     }
   },
   pose(f, s) {
@@ -76,15 +93,7 @@ const grab = {
   update(f, foe, game, s) {
     const d = f.dir;
     if (s.phase === 'reach') {
-      if (s.t < 0.16) { f.vel.x = d.x * 6; f.vel.z = d.z * 6; } else f.friction(1 / 60, 12);
-      if (s.t > 0.07 && foe) {
-        const r = rel(f, foe);
-        const busy = foe.state === 'attack' && foe.atk && foe.atk.ph === 1; // loses to attacks
-        if (r.d < 1.45 && Math.abs(r.dy) < 1.2 && foe.hittable() && foe.iframes <= 0 && !busy) {
-          if (game.grab(f, foe)) { s.phase = 'hold'; s.ht = s.t; f.vel.set(0, 0, 0); game.sfx('block'); }
-        }
-      }
-      if (s.phase === 'reach' && s.t > 0.3) { s.phase = 'miss'; s.ht = s.t; }
+      if (reachGrab(f, foe, game, s)) s.phase = 'hold';
     } else if (s.phase === 'hold') {
       f.vel.set(0, 0, 0);
       if (foe && foe.state === 'grabbed') foe.holdAt(f.pos.x + d.x * 0.45, f.pos.y + 1.75, f.pos.z + d.z * 0.45, f.yaw);
@@ -180,7 +189,9 @@ const kunai = {
         if (r.d < 30) { tx = foe.pos.x; ty = foe.pos.y + 1.1; tz = foe.pos.z; }
       }
       const vx = tx - ox, vy = ty - oy, vz = tz - oz, l = Math.hypot(vx, vy, vz) || 1;
-      for (const a of [-0.09, 0, 0.09]) {
+      const n = 3 + (f.mods.kunaiN | 0);
+      for (let i = 0; i < n; i++) {
+        const a = (i - (n - 1) / 2) * 0.09;
         const c = Math.cos(a), sn = Math.sin(a);
         const rx = (vx * c + vz * sn) / l, rz = (-vx * sn + vz * c) / l;
         game.shoot(f, ox, oy, oz, rx * 30, (vy / l) * 30, rz * 30);
@@ -194,7 +205,7 @@ const kunai = {
 };
 
 const step = {
-  id: 'step', name: 'Shadow Step', label: 'Step', cd: 7,
+  id: 'step', name: 'Shadow Step', label: 'Step', cd: 7, cdMod: 'stepCd',
   start(f, foe, game, s) {
     const w = f.world;
     const from = f.pos.clone();
@@ -222,6 +233,7 @@ const step = {
     if (!f.grounded) s.grav = 0.2;
     if (foe) f.yaw = Math.atan2(foe.pos.x - f.pos.x, foe.pos.z - f.pos.z);
     f.iframes = 0.25;
+    if (f.mods.ambush) f.ambushT = 1.5;
     game.blink(f, from);
   },
   update(f, foe, game, s) { return s.t > 0.14; },
@@ -443,11 +455,12 @@ const judgment = {
     if (s.phase === 'leap') return; // still rising off a ledge
     s.phase = 'recover'; s.rt = s.t; s.grav = 1; s.trail = false;
     f.vel.set(0, 0, 0);
-    game.shock(f, f.pos.x, f.pos.y, f.pos.z, 4.5, true);
-    const foe = f.foeRef;
-    if (foe) {
+    const R = 4.5 * (1 + f.mods.judgR);
+    game.shock(f, f.pos.x, f.pos.y, f.pos.z, R, true);
+    for (const foe of f.foesNear ? f.foesNear() : [f.foeRef]) {
+      if (!foe) continue;
       const r = rel(f, foe);
-      if (r.d < 4.5 && r.dy > -1 && r.dy < 2.5) f.hitDirect(foe, game, 'judgment');
+      if (r.d < R && r.dy > -1 && r.dy < 2.5) f.hitDirect(foe, game, 'judgment');
     }
   },
   end(f) { f.invuln = 0; },
@@ -459,7 +472,215 @@ const judgment = {
   aiWhen: (f, foe, d) => d < 12,
 };
 
-export const ABILITIES = { pound, grab, rage, kunai, step, cuts, strikes, bash, whirl, judgment };
+// ---------------- skill tree abilities ----------------
+const TP = {
+  shoulder: pose({ bodyY: 0.82, pitch: 0.6, twist: -0.7, headX: -0.5, aLx: -0.6, aLz: -0.2, eL: -2.2, aRx: 0.3, aRz: 0.3, eR: -1.2,
+    lLx: -1.1, kL: 1.2, lRx: 0.9, kR: 0.5 }),
+  arch: pose({ bodyY: 0.9, pitch: -1.1, headX: -0.6, aLx: -2.9, aLz: 0.2, eL: -0.3, aRx: -2.9, aRz: 0.2, eR: -0.3,
+    lLx: 0.3, kL: 0.9, lRx: 0.3, kR: 0.9 }),
+  hookThrow: pose({ bodyY: 0.9, pitch: 0.05, twist: -0.3, aLx: -0.8, aLz: 0.4, eL: -1.5, aRx: -2.2, aRz: 0.1, eR: -0.05, ...LEGS }),
+  hookZip: pose({ bodyY: 0.95, pitch: -0.2, headX: -0.2, aRx: -2.6, aRz: 0.1, eR: -0.05, aLx: 0.4, aLz: 0.5, eL: -0.6,
+    lLx: -0.9, kL: 1.4, lRx: -0.2, kR: 0.9 }),
+  lance: pose({ bodyY: 0.84, pitch: 0.45, headX: -0.35, twist: 0.5, aLx: -1.4, aLz: -0.2, eL: -1.5, aRx: -1.55, aRz: 0.05, eR: -0.02,
+    lLx: -1.0, kL: 1.0, lRx: 0.8, kR: 0.4 }),
+  cry: pose({ bodyY: 0.9, pitch: -0.2, headX: -0.5, aLx: -2.6, aLz: 0.6, eL: -0.3, aRx: -2.8, aRz: 0.4, eR: -0.2,
+    lLx: -0.5, lLz: 0.2, kL: 0.5, lRx: 0.4, lRz: 0.2, kR: 0.4 }),
+};
+
+// a rushing skill: run forward, hit the first thing in front, stop
+function rush(f, foe, game, s, move, speed, maxT, reach) {
+  const d = f.dir;
+  if (s.phase === 'run') {
+    f.vel.x = d.x * speed; f.vel.z = d.z * speed;
+    if (s.t > 0.04) {
+      for (const t of f.foesNear ? f.foesNear() : [foe]) {
+        const res = t && f.strikeSphere(t, game, move, reach, 1.2, 0.85);
+        if (res) { s.phase = 'recover'; s.rt = s.t; f.vel.x *= 0.12; f.vel.z *= 0.12; break; }
+      }
+    }
+    if (s.phase === 'run' && s.t > maxT) { s.phase = 'recover'; s.rt = s.t; }
+    return false;
+  }
+  f.friction(1 / 60, 10);
+  return s.t - s.rt > 0.3;
+}
+
+const charge = {
+  id: 'charge', name: 'Shoulder Charge', label: 'Charge', cd: 6,
+  start(f, foe, game, s) { f.face(foe, 10); s.phase = 'run'; f.armor = true; game.sfx('dash'); },
+  update(f, foe, game, s) { return rush(f, foe, game, s, 'shoulder', 20, 0.45, 0.95); },
+  end(f) { f.armor = false; },
+  pose(f, s) { return { p: s.phase === 'run' ? TP.shoulder : PP.toss, rate: 30 }; },
+  aiWhen: (f, foe, d) => d > 2.5 && d < 9,
+};
+
+const suplex = {
+  id: 'suplex', name: 'Suplex', label: 'Suplex', cd: 8,
+  start(f, foe, game, s) { f.face(foe, 3); s.phase = 'reach'; },
+  update(f, foe, game, s) {
+    const d = f.dir;
+    if (s.phase === 'reach') {
+      if (reachGrab(f, foe, game, s)) s.phase = 'lift';
+    } else if (s.phase === 'lift') {
+      f.vel.set(0, 0, 0);
+      if (foe && foe.state === 'grabbed') foe.holdAt(f.pos.x + d.x * 0.15, f.pos.y + 2.25, f.pos.z + d.z * 0.15, f.yaw);
+      if (s.t - s.ht > 0.32) {
+        s.phase = 'slam'; s.ht = s.t;
+        if (foe) {
+          foe.holdAt(f.pos.x - d.x * 0.9, f.pos.y + 1.2, f.pos.z - d.z * 0.9, f.yaw);
+          f.hitDirect(foe, game, 'suplexSlam', true);
+        }
+        game.shock(f, f.pos.x - d.x * 1.1, f.pos.y, f.pos.z - d.z * 1.1, 1.6);
+      }
+    } else if (s.phase === 'slam') return s.t - s.ht > 0.4;
+    else if (s.phase === 'miss') return s.t - s.ht > 0.25;
+    return false;
+  },
+  pose(f, s) {
+    if (s.phase === 'lift') return { p: PP.lift, rate: 16 };
+    if (s.phase === 'slam') return { p: TP.arch, rate: 26 };
+    return { p: PP.reach, rate: 28 };
+  },
+  aiWhen: (f, foe, d) => d < 1.8 && (foe.state === 'guard' || foe.state === 'blockstun' || Math.random() < 0.3),
+};
+
+const smoke = {
+  id: 'smoke', name: 'Smoke Bomb', label: 'Smoke', cd: 9,
+  start(f, foe, game, s) {
+    f.hidden = 1.8; f.iframes = 0.45;
+    if (f.mods.ambush) f.ambushT = 2.2;
+    const d = f.dir;
+    f.vel.set(-d.x * 7, f.grounded ? 0 : Math.max(f.vel.y, 2), -d.z * 7);
+    game.smoke(f);
+  },
+  update(f, foe, game, s) { f.friction(1 / 60, 8); return s.t > 0.22; },
+  pose() { return { p: NP.crouch, rate: 40 }; },
+  aiWhen: (f, foe, d) => (d < 3 && (foe.state === 'attack' || foe.state === 'skill')) || (f.hp < f.maxHp * 0.35 && d < 6),
+};
+
+// Find something to hook onto: the top of a block (ahead of you, higher than you), else the arena wall ahead.
+function findAnchor(f) {
+  const w = f.world;
+  if (!w) return null;
+  let dx = f.move.x, dz = f.move.z, l = Math.hypot(dx, dz);
+  if (l < 0.2) { const d = f.dir; dx = d.x; dz = d.z; l = 1; }
+  dx /= l; dz /= l;
+  const ox = f.pos.x, oy = f.pos.y + 1.2, oz = f.pos.z;
+  let best = null, score = Infinity;
+  for (const b of w.boxes) {
+    if (b.maxY < f.pos.y + 0.4) continue;
+    const ax = clamp(ox + dx * 4, b.minX + 0.35, b.maxX - 0.35), az = clamp(oz + dz * 4, b.minZ + 0.35, b.maxZ - 0.35);
+    const vx = ax - ox, vz = az - oz, h = Math.hypot(vx, vz) || 0.001;
+    const dist = Math.hypot(h, b.maxY - oy);
+    if (dist > 17) continue;
+    const dot = (vx * dx + vz * dz) / h;
+    if (dot < 0.35 && h > 1.5) continue;
+    const sc = dist * (2 - dot);
+    if (sc < score) { score = sc; best = { x: ax, y: b.maxY, z: az, top: true }; }
+  }
+  if (!best) {
+    const lim = w.half - 0.6;
+    let t = Infinity;
+    if (dx > 0.01) t = Math.min(t, (lim - ox) / dx);
+    if (dx < -0.01) t = Math.min(t, (-lim - ox) / dx);
+    if (dz > 0.01) t = Math.min(t, (lim - oz) / dz);
+    if (dz < -0.01) t = Math.min(t, (-lim - oz) / dz);
+    if (t > 1.5 && t < 16) best = { x: ox + dx * t, y: Math.min(5.2, f.pos.y + 3.5), z: oz + dz * t, top: false };
+  }
+  return best;
+}
+
+const grapple = {
+  id: 'grapple', name: 'Grappling Hook', label: 'Hook', cd: 5,
+  start(f, foe, game, s) {
+    s.grav = 0.3;
+    f.vel.x *= 0.3; f.vel.z *= 0.3;
+    // an enemy within reach and roughly in front (or close by): yank them over
+    let target = null, best = Infinity;
+    for (const t of f.foesNear ? f.foesNear() : [foe]) {
+      if (!t || !t.hittable()) continue;
+      const r = rel(f, t);
+      const fd = f.dir, dot = (r.dx * fd.x + r.dz * fd.z) / r.d;
+      const dist = Math.hypot(r.d, r.dy);
+      if (dist < 13 && r.d > 2 && (dot > 0.3 || r.d < 8) && dist < best) { best = dist; target = t; }
+    }
+    if (target) {
+      s.phase = 'pull'; s.target = target;
+      f.yaw = Math.atan2(target.pos.x - f.pos.x, target.pos.z - f.pos.z);
+      f.ropeTo = target.chest(new THREE.Vector3());
+      game.sfx('kunai');
+      return;
+    }
+    const a = findAnchor(f);
+    if (!a) {
+      s.phase = 'miss';
+      const i = f.abil.indexOf(this);
+      if (i >= 0 && i < 2) f.cd[i] = Math.min(f.cd[i], 0.8); // nothing to hook: don't waste the cooldown
+      return;
+    }
+    s.phase = 'shoot'; s.a = a;
+    s.sx = f.pos.x; s.sy = f.pos.y; s.sz = f.pos.z;
+    s.ty = a.top ? a.y + 0.15 : a.y;
+    s.dur = clamp(Math.hypot(a.x - s.sx, s.ty - s.sy, a.z - s.sz) / 26, 0.18, 0.7);
+    f.yaw = Math.atan2(a.x - f.pos.x, a.z - f.pos.z);
+    f.ropeTo = new THREE.Vector3(a.x, a.y, a.z);
+    game.sfx('kunai');
+  },
+  update(f, foe, game, s) {
+    if (s.phase === 'miss') { f.ropeTo = null; return s.t > 0.15; }
+    if (s.phase === 'pull') {
+      const t = s.target;
+      if (t) t.chest(f.ropeTo);
+      if (!s.hit && s.t > 0.1) { s.hit = true; if (t) f.hitDirect(t, game, 'hookPull'); }
+      if (s.t > 0.32) { f.ropeTo = null; return true; }
+      return false;
+    }
+    if (s.phase === 'shoot') {
+      if (s.t > 0.08) { s.phase = 'zip'; s.zt = s.t; s.noPhys = true; s.ghost = true; f.grounded = false; game.sfx('chase'); }
+      return false;
+    }
+    // zip along an arc straight to the anchor (no collisions on the way)
+    const k = clamp((s.t - s.zt) / s.dur, 0, 1), e = k * k * (3 - 2 * k);
+    const a = s.a;
+    f.pos.set(s.sx + (a.x - s.sx) * e, s.sy + (s.ty - s.sy) * e + Math.sin(Math.PI * k) * 0.9, s.sz + (a.z - s.sz) * e);
+    f.vel.set((a.x - s.sx) / s.dur, 0, (a.z - s.sz) / s.dur);
+    if (k >= 1) {
+      f.ropeTo = null;
+      s.noPhys = false; s.ghost = false;
+      if (a.top) {
+        f.pos.set(a.x, a.y, a.z); f.vel.set(0, 0, 0);
+        f.grounded = true; f.resetAir();
+      } else {
+        f.vel.set(0, 5, 0); // hanging at the wall: run up it or wall jump next
+        f.wallT = 0.2;
+      }
+      return true;
+    }
+    return false;
+  },
+  end(f) { f.ropeTo = null; },
+  pose(f, s) { return { p: s.phase === 'zip' ? TP.hookZip : TP.hookThrow, rate: 32 }; },
+  aiWhen: (f, foe, d) => d > 4 && d < 12,
+};
+
+const lance = {
+  id: 'lance', name: 'Lance Charge', label: 'Lance', cd: 8,
+  start(f, foe, game, s) { f.face(foe, 14); s.phase = 'run'; f.armor = true; s.trail = true; game.sfx('dash'); },
+  update(f, foe, game, s) { return rush(f, foe, game, s, 'lance', 21, 0.6, 1.4); },
+  end(f) { f.armor = false; },
+  pose(f, s) { return { p: s.phase === 'run' ? TP.lance : KP.bash, rate: 30 }; },
+  aiWhen: (f, foe, d) => d > 3 && d < 12,
+};
+
+const cry = {
+  id: 'cry', name: 'War Cry', label: 'Cry', cd: 12,
+  start(f, foe, game, s) { f.buffT = 5; f.vel.x *= 0.2; f.vel.z *= 0.2; game.cry(f); },
+  update(f, foe, game, s) { return s.t > 0.45; },
+  pose() { return { p: TP.cry, rate: 26 }; },
+  aiWhen: (f, foe, d) => d < 7 && f.buffT <= 0,
+};
+
+export const ABILITIES = { pound, grab, rage, kunai, step, cuts, strikes, bash, whirl, judgment, charge, suplex, smoke, grapple, lance, cry };
 
 // ---------------- projectiles (kunai) ----------------
 // The thrower's game owns its projectiles and decides hits; the other screen only shows them.
