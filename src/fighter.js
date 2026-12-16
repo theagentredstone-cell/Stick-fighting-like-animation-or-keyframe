@@ -18,6 +18,9 @@ export const T = {
   chaseSpeed: 34, chaseWindow: 0.75,
 };
 const SLOTS = ['s1', 's2', 'ult'];
+// states where you're being hit: a ready skill can Break out of these
+const HURT = { hitstun: 1, blockstun: 1, launched: 1, down: 1, getup: 1, grabbed: 1 };
+const INK_C = new THREE.Color(0x15171f), GOLD_C = new THREE.Color(0xf2b705), TELL_C = new THREE.Color(0xfff4d6);
 
 // ---------- shared geometry ----------
 const GEO = {};
@@ -77,6 +80,7 @@ export class Fighter {
     this.mods = { ...BASE_MODS }; this.level = 1; this.cdMax = [1, 1];
     this.hidden = 0; this.buffT = 0; this.ambushT = 0; this.counterT = 0; this.counterFoe = null;
     this.fadeA = 1; this.local = false; this.ropeTo = null; this.scale = 1;
+    this.safeT = 0; this.tellT = 0; this.noBreak = false; // safeT: can't be hit (getting up, Break). tellT: attack windup glow
     this.cur = P.guard.slice(); this.tgt = P.guard.slice();
     this.build(scene, color, accent);
     this.setClass(cls || CLASSES.brawler);
@@ -87,12 +91,13 @@ export class Fighter {
     const mat = new THREE.MeshToonMaterial({ color });
     const band = new THREE.MeshToonMaterial({ color: accent });
     this.mat = mat;
+    this.inkMat = INK.clone(); // this fighter's own outline, so War Cry and attack windups can light it up
     this.meshes = [];
 
     const limb = (parent, len, rad, up = false) => {
       const g = geo(`c${len}_${rad}`, () => new THREE.CapsuleGeometry(rad, len, 4, 10));
       const go = geo(`o${len}_${rad}`, () => new THREE.CapsuleGeometry(rad + OUT, len, 4, 10));
-      const m = new THREE.Mesh(g, mat), o = new THREE.Mesh(go, INK);
+      const m = new THREE.Mesh(g, mat), o = new THREE.Mesh(go, this.inkMat);
       m.position.y = o.position.y = up ? len / 2 : -len / 2;
       parent.add(o, m);
       this.meshes.push(m);
@@ -110,7 +115,7 @@ export class Fighter {
     const hg = geo('head', () => new THREE.SphereGeometry(0.22, 18, 14));
     const hgo = geo('headO', () => new THREE.SphereGeometry(0.22 + OUT, 18, 14));
     const head = new THREE.Mesh(hg, mat); head.position.y = 0.24;
-    const headO = new THREE.Mesh(hgo, INK); headO.position.y = 0.24;
+    const headO = new THREE.Mesh(hgo, this.inkMat); headO.position.y = 0.24;
     neck.add(headO, head);
     this.meshes.push(head);
     // headband with two trailing tails: shows which way the fighter faces
@@ -164,7 +169,7 @@ export class Fighter {
     this.fadeA = a;
     this.root.traverse((o) => {
       if (!o.isMesh) return;
-      if (o.material !== this.mat && !o.userData.own) {
+      if (o.material !== this.mat && o.material !== this.inkMat && !o.userData.own) {
         if (a >= 1) return;
         o.material = o.material.clone(); o.userData.own = true;
       }
@@ -304,7 +309,7 @@ export class Fighter {
     this.move.x = c.mx || 0; this.move.z = c.mz || 0;
   }
 
-  hittable() { return !this.ko && this.invuln <= 0 && this.state !== 'down' && this.state !== 'getup'; }
+  hittable() { return !this.ko && this.invuln <= 0 && this.safeT <= 0 && this.state !== 'down' && this.state !== 'getup'; }
   get dir() { return { x: Math.sin(this.yaw), z: Math.cos(this.yaw) }; }
   chest(v) { return v.set(this.pos.x, this.pos.y + 1.2 * this.scale, this.pos.z); }
   // true while a chase (Dash or Jump after a launch) is possible
@@ -334,7 +339,7 @@ export class Fighter {
     this.chaseT -= dt; this.lastHitT += dt; this.climbT -= dt; this.slideT -= dt;
     if (this.state !== 'skill') this.invuln -= dt;
     this.cd[0] = Math.max(0, this.cd[0] - dt); this.cd[1] = Math.max(0, this.cd[1] - dt);
-    this.hidden -= dt; this.buffT -= dt; this.ambushT -= dt;
+    this.hidden -= dt; this.buffT -= dt; this.ambushT -= dt; this.safeT -= dt; this.tellT -= dt;
     if (this.shieldMax && this.shield < this.shieldMax && (this.shieldRegenT -= dt) <= 0) this.shield = Math.min(this.shieldMax, this.shield + this.shieldMax * 0.5 * dt);
     // Second Wind: heal slowly while guarding
     if (this.mods.regen && this.state === 'guard' && !this.ko) this.hp = Math.min(this.maxHp, this.hp + this.mods.regen * dt);
@@ -345,7 +350,9 @@ export class Fighter {
       if ((this.state === 'guard' || this.state === 'blockstun' || this.state === 'move') && cf.hittable()) this.startAttack('riposte', cf, game);
     }
 
-    switch (this.state) {
+    // Break: a ready skill gets you out of being hit (on a double cooldown)
+    const broke = HURT[this.state] && !this.ko && !this.noBreak && this.tryBreak(foe, game);
+    if (!broke) switch (this.state) {
       case 'move': this.sMove(dt, foe, game); break;
       case 'guard': this.sGuard(dt, foe, game); break;
       case 'blockstun':
@@ -378,7 +385,7 @@ export class Fighter {
         if (!this.ko && this.st > 0.75) this.setState('getup');
         break;
       case 'getup':
-        if (this.st > 0.35) this.setState('move');
+        if (this.st > 0.35) { this.setState('move'); this.safeT = Math.max(this.safeT, 0.6); }
         break;
     }
     if (this.state !== 'mantle' && this.state !== 'grabbed' && !(this.state === 'skill' && this.skill && this.skill.noPhys)) this.physics(dt, world, game);
@@ -570,6 +577,7 @@ export class Fighter {
   }
 
   sChase(dt, foe, game) {
+    if (this.trySkill(foe, game)) return;
     const f = this.chaseTarget;
     const dx = f.pos.x - this.pos.x, dy = f.pos.y + 0.1 - this.pos.y, dz = f.pos.z - this.pos.z;
     const d3 = Math.hypot(dx, dy, dz) || 1;
@@ -616,20 +624,44 @@ export class Fighter {
   }
 
   // ---------- abilities ----------
+  skillReady(i) { return !!this.abil[i] && (i === 2 ? this.ult >= 100 : this.cd[i] <= 0); }
+  // pay for skill i: its cooldown (times mult) or the full Ultimate meter
+  spendSkill(i, mult = 1) {
+    const ab = this.abil[i];
+    if (i < 2) {
+      const cut = Math.min(0.5, this.mods.cdr + (ab.cdMod ? this.mods[ab.cdMod] || 0 : 0));
+      this.cd[i] = this.cdMax[i] = ab.cd * (1 - cut) * mult;
+    } else this.ult = 0;
+  }
+
   trySkill(foe, game) {
     for (let i = 0; i < 3; i++) {
       const key = SLOTS[i];
-      if (this.buf[key] <= 0) continue;
-      const ab = this.abil[i];
-      if (!ab) continue;
-      if (i < 2 && this.cd[i] > 0) continue;
-      if (i === 2 && this.ult < 100) continue;
+      if (this.buf[key] <= 0 || !this.skillReady(i)) continue;
       this.buf[key] = 0;
-      if (i < 2) {
-        const cut = Math.min(0.5, this.mods.cdr + (ab.cdMod ? this.mods[ab.cdMod] || 0 : 0));
-        this.cd[i] = this.cdMax[i] = ab.cd * (1 - cut);
-      } else this.ult = 0;
-      this.startSkill(ab, foe, game);
+      this.spendSkill(i);
+      this.startSkill(this.abil[i], foe, game);
+      return true;
+    }
+    return false;
+  }
+
+  // Being hit, juggled, knocked down or grabbed: a ready skill breaks you out right away.
+  // Costs double cooldown (the Ultimate costs its full meter as usual).
+  tryBreak(foe, game) {
+    for (let i = 0; i < 3; i++) {
+      const key = SLOTS[i];
+      if (this.buf[key] <= 0 || !this.skillReady(i)) continue;
+      this.buf[key] = 0;
+      this.spendSkill(i, 2);
+      const was = this.state;
+      this.setState('move');
+      this.hitstun = 0; this.blockstun = 0; this.comboHits = 0; this.chaseT = 0; this.flipT = -1;
+      this.safeT = 0.45; this.flash = 0.12;
+      this.vel.x *= 0.2; this.vel.z *= 0.2;
+      if (!this.grounded) this.vel.y = Math.max(this.vel.y, 3);
+      game.onBreak?.(this, was);
+      this.startSkill(this.abil[i], foe, game);
       return true;
     }
     return false;
@@ -639,7 +671,7 @@ export class Fighter {
     this.flipT = -1;
     if (ab.id !== 'smoke') this.hidden = Math.min(this.hidden, 0);
     this.setState('skill');
-    this.skill = { ab, t: 0, grav: 1 };
+    this.skill = { ab, t: 0, grav: 1, foe }; // a skill keeps the target it started on
     ab.start(this, foe, game, this.skill);
     game.onSkill?.(this, ab);
   }
@@ -648,7 +680,7 @@ export class Fighter {
     const s = this.skill;
     if (!s) { this.setState('move'); return; }
     s.t += dt;
-    if (s.ab.update(this, foe, game, s, dt) && this.state === 'skill' && this.skill === s) this.setState('move');
+    if (s.ab.update(this, s.foe || foe, game, s, dt) && this.state === 'skill' && this.skill === s) this.setState('move');
   }
 
   // hit test with a sphere in front of the fighter, using a move's hit data
@@ -770,7 +802,7 @@ export class Fighter {
     }
     if (ph >= 1) {
       if (a.hit && (this.tryChase(foe, game) || this.trySkill(foe, game) || this.tryJump(game) || this.tryDash(game))) return;
-      if (ph >= 2 && this.trySkill(foe, game)) return;
+      if (this.trySkill(foe, game)) return; // skills cancel your own attacks after the startup
       if ((ph === 2 || a.hit) && this.buf.attack > 0) {
         const air = this.cls.moves.air;
         const name = this.grounded ? m.next : (this.airAtks < air.length ? air[this.airAtks] : null);
@@ -1081,14 +1113,21 @@ export class Fighter {
       t.rotation.z = t.userData.side * 0.25;
     }
     const f = this.flash > 0 ? 0.6 : 0;
-    if (f <= 0 && this.enraged) { // wave boss below half health: a red pulse
+    if (f <= 0 && this.safeT > 0) { // can't be hit (getting up, Break): a quick flicker
+      const g = Math.sin(this.time * 45) > 0 ? 0.45 : 0.05;
+      this.mat.emissive.setRGB(g, g, g);
+    } else if (f <= 0 && this.tellT > 0) { // about to attack: a bright windup glow
+      const g = 0.22 + 0.18 * Math.sin(this.time * 30);
+      this.mat.emissive.setRGB(g, g, g * 0.7);
+    } else if (f <= 0 && this.enraged) { // wave boss below half health: a red pulse
       const g = 0.15 + 0.15 * (0.5 + 0.5 * Math.sin(this.time * 7));
       this.mat.emissive.setRGB(g, 0, 0);
-    } else if (f <= 0 && this.buffT > 0) { // War Cry: a warm pulse
-      const g = 0.1 + 0.1 * (0.5 + 0.5 * Math.sin(this.time * 9));
-      this.mat.emissive.setRGB(g * 1.2, g * 0.8, 0);
     }
     else this.mat.emissive.setRGB(f, f, f);
+    // outline: gold pulse for War Cry, bright for an attack windup, ink otherwise
+    if (this.tellT > 0) this.inkMat.color.copy(TELL_C);
+    else if (this.buffT > 0) this.inkMat.color.copy(INK_C).lerp(GOLD_C, 0.65 + 0.35 * Math.sin(this.time * 9));
+    else this.inkMat.color.copy(INK_C);
     const fade = this.hidden > 0 ? (this.local ? 0.35 : 0.08) : 1;
     if (fade !== this.fadeA) this.setFade(fade);
     if (this.ropeTo) {
@@ -1126,7 +1165,7 @@ export class Fighter {
       iv: this.invuln > 0 ? 1 : 0, tr: this.trailOn ? 1 : 0,
       gh: this.state === 'skill' && this.skill && this.skill.ghost ? 1 : 0,
       at: this.state === 'attack' && this.atk ? this.atk.ph : -1,
-      hd: this.hidden > 0 ? 1 : 0, bf: this.buffT > 0 ? 1 : 0,
+      hd: this.hidden > 0 ? 1 : 0, bf: this.buffT > 0 ? 1 : 0, sf: this.safeT > 0 ? 1 : 0, tl: this.tellT > 0 ? 1 : 0,
       rp: this.ropeTo ? [r(this.ropeTo.x), r(this.ropeTo.y), r(this.ropeTo.z)] : 0,
     };
   }
@@ -1146,7 +1185,7 @@ export class Fighter {
       this.grounded = !!s.g; this.hp = b.hp; this.ko = !!b.ko;
       this.iframes = s.i ? 1 : 0; this.flash = s.f ? 0.05 : 0; this.comboHits = s.ch || 0;
       this.invuln = s.iv ? 1 : 0; this.trailOn = !!s.tr; this.ghostNet = !!s.gh;
-      this.hidden = s.hd ? 1 : 0; this.buffT = s.bf ? 1 : 0;
+      this.hidden = s.hd ? 1 : 0; this.buffT = s.bf ? 1 : 0; this.safeT = s.sf ? 1 : 0; this.tellT = s.tl ? 1 : 0;
       if (Array.isArray(s.rp) && s.rp.length === 3) this.ropeTo = (this._rp || (this._rp = new THREE.Vector3())).set(+s.rp[0] || 0, +s.rp[1] || 0, +s.rp[2] || 0);
       else this.ropeTo = null;
       // a minimal attack record, so "is this attack active?" checks (grab, AI) still work
@@ -1178,6 +1217,7 @@ export class Fighter {
     this.chaseT = 0; this.iframes = 0; this.invuln = 0; this.armor = false; this.mantle = null; this.flipT = -1;
     this.cd = [0, 0];
     this.hidden = 0; this.buffT = 0; this.ambushT = 0; this.counterT = 0; this.counterFoe = null; this.ropeTo = null;
+    this.safeT = 0; this.tellT = 0;
     this.resetAir();
     for (const k in this.buf) this.buf[k] = 0;
     this.cur.set(this.idle);

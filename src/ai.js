@@ -2,11 +2,15 @@
 // It only "sees" your attacks after a reaction delay, so fast jabs get through and
 // slower moves can be blocked, parried or dodged depending on difficulty.
 
+// escape: chance to Break out with a ready skill each time it gets hit.
+// windup: seconds of visible glow before starting an attack (wave enemies). fire: kunai rate (throwers).
 export const DIFFICULTY = {
-  easy: { skill: 0.12, think: 0.42, react: 0.34, guardIdle: 0.1, block: 0.2, parry: 0, dodge: 0.05, combo: 0.45, chase: 0, tech: 0.15, aggro: 0.45, rest: [0.8, 1.6] },
-  normal: { skill: 0.3, think: 0.26, react: 0.22, guardIdle: 0.22, block: 0.42, parry: 0.1, dodge: 0.15, combo: 0.75, chase: 0.4, tech: 0.4, aggro: 0.7, rest: [0.4, 1.0] },
-  hard: { skill: 0.55, think: 0.15, react: 0.15, guardIdle: 0.3, block: 0.5, parry: 0.3, dodge: 0.3, combo: 0.95, chase: 0.85, tech: 0.75, aggro: 0.9, rest: [0.15, 0.55] },
+  easy: { skill: 0.12, think: 0.42, react: 0.34, guardIdle: 0.1, block: 0.2, parry: 0, dodge: 0.05, combo: 0.45, chase: 0, tech: 0.15, aggro: 0.45, rest: [0.8, 1.6], escape: 0.08 },
+  normal: { skill: 0.3, think: 0.26, react: 0.22, guardIdle: 0.22, block: 0.42, parry: 0.1, dodge: 0.15, combo: 0.75, chase: 0.4, tech: 0.4, aggro: 0.7, rest: [0.4, 1.0], escape: 0.25 },
+  hard: { skill: 0.55, think: 0.15, react: 0.15, guardIdle: 0.3, block: 0.5, parry: 0.3, dodge: 0.3, combo: 0.95, chase: 0.85, tech: 0.75, aggro: 0.9, rest: [0.15, 0.55], escape: 0.5 },
 };
+const HURT = { hitstun: 1, blockstun: 1, launched: 1, down: 1, getup: 1, grabbed: 1 };
+const KEYS = ['s1', 's2', 'ult'];
 
 export class AI {
   // kind: 'duel' (the normal opponent) or 'ranged' (wave kunai throwers keep their distance).
@@ -23,13 +27,53 @@ export class AI {
     this.decided = null; this.cont = false; this.doChase = false; this.chasing = false;
     this.restT = 0.8; this.prevState = 'move'; this.stuckT = 0; this.kickNext = false;
     this.techRolled = false; this.techGo = false;
+    this.inHurt = false; this.breakGo = false; this.breakAt = 0;
+    this.pend = null; this.pendAt = 0;
+  }
+
+  // press a button now, or after a visible windup (wave enemies telegraph their attacks)
+  act(out, key) {
+    const w = this.D.windup || 0;
+    if (w <= 0) { out[key] = true; if (key === 'dashKick') { out.dash = true; out.dashKick = false; this.kickNext = true; } return; }
+    this.pend = key; this.pendAt = this.t + w;
+    this.me.tellT = w + 0.05;
   }
 
   update(dt) {
     const me = this.me, foe = this.foe, D = this.D;
     const out = { mx: 0, mz: 0, jumpHeld: true, guard: false, jump: false, attack: false, dash: false, s1: false, s2: false, ult: false };
     this.t += dt; this.planT -= dt; this.restT -= dt;
-    if (me.ko || foe.ko) return out;
+    if (me.ko || foe.ko) { this.pend = null; return out; }
+
+    // being hit: maybe Break out with a ready skill (rolled once per time it gets hit)
+    if (HURT[me.state]) {
+      this.pend = null; me.tellT = 0;
+      if (!this.inHurt) {
+        this.inHurt = true;
+        this.breakGo = Math.random() < (D.escape || 0);
+        this.breakAt = this.t + 0.12 + Math.random() * 0.3;
+      }
+      if (this.breakGo && this.t >= this.breakAt) {
+        let i = me.skillReady(0) ? 0 : me.skillReady(1) ? 1 : me.skillReady(2) && Math.random() < 0.5 ? 2 : -1;
+        if (i >= 0) { out[KEYS[i]] = true; this.breakGo = false; return out; }
+      }
+    } else this.inHurt = false;
+
+    // a telegraphed attack: glow for a moment, then go
+    if (this.pend) {
+      if (me.state !== 'move' && me.state !== 'guard') { this.pend = null; me.tellT = 0; }
+      else if (this.t >= this.pendAt) {
+        const k = this.pend; this.pend = null;
+        if (k === 'dashKick') { out.dash = true; this.kickNext = true; } else out[k] = true;
+        const ddx = foe.pos.x - me.pos.x, ddz = foe.pos.z - me.pos.z, l = Math.hypot(ddx, ddz) || 1;
+        out.mx = (ddx / l) * 0.3; out.mz = (ddz / l) * 0.3;
+        return out;
+      } else {
+        const ddx = foe.pos.x - me.pos.x, ddz = foe.pos.z - me.pos.z, l = Math.hypot(ddx, ddz) || 1;
+        out.mx = (ddx / l) * 0.05; out.mz = (ddz / l) * 0.05; // face them, hold still
+        return out;
+      }
+    }
 
     // the player vanished in smoke: wander around where they were last seen
     if (foe.hidden > 0 && me.state !== 'launched') {
@@ -118,7 +162,7 @@ export class AI {
       else if (d < want - 2.5) { out.mx = -ux * 0.9; out.mz = -uz * 0.9; }
       else if (d > want + 3) toward(0.9);
       else { out.mx = -uz * this.side * 0.7; out.mz = ux * this.side * 0.7; if (Math.random() < dt * 0.5) this.side = -this.side; }
-      if (me.cd[0] <= 0 && d > 3.5 && d < 16 && Math.abs(dy) < 4 && Math.random() < dt * 2.5) out.s1 = true;
+      if (this.token && me.cd[0] <= 0 && d > 3.5 && d < 16 && Math.abs(dy) < 4 && Math.random() < dt * (D.fire || 2.5)) this.act(out, 's1');
       this.unstick(dt, out, me);
       return out;
     }
@@ -142,7 +186,7 @@ export class AI {
           if (!ab) continue;
           const ready = i === 2 ? me.ult >= 100 : me.cd[i] <= 0;
           if (ready && ab.aiWhen(me, foe, d, dy) && Math.random() < D.skill * (i === 2 ? 1.6 : 1)) {
-            out[['s1', 's2', 'ult'][i]] = true;
+            this.act(out, KEYS[i]);
             toward(0.3);
             return out;
           }
@@ -162,14 +206,14 @@ export class AI {
       case 'dashIn': toward(1); if (d > 5) out.dash = true; this.plan = 'approach'; break;
       case 'dashKick':
         toward(1);
-        if (d < 6.5 && d > 2.4 && Math.abs(dy) < 1) { out.dash = true; this.kickNext = true; }
+        if (d < 6.5 && d > 2.4 && Math.abs(dy) < 1) this.act(out, 'dashKick');
         this.plan = 'approach';
         break;
       case 'strafe': out.mx = -uz * this.side * 0.75 + ux * 0.2; out.mz = ux * this.side * 0.75 + uz * 0.2; break;
       case 'backoff': out.mx = -ux * 0.8; out.mz = -uz * 0.8; break;
       case 'guard': out.guard = true; break;
       case 'attack':
-        if (d < 2.2 && Math.abs(dy) < 1.5) { out.attack = true; this.plan = 'wait'; } else toward(1);
+        if (d < 2.2 && Math.abs(dy) < 1.5) { this.act(out, 'attack'); this.plan = 'wait'; } else toward(1);
         break;
       default: break;
     }

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Stick fighter prototype</title>
-<meta name="claude:search" content="A 3D stick figure fighting game prototype that runs in the browser with touch controls, keyboard or a game controller. Pick a Brawler, Ninja (karate or katana) or Knight class, each with its own fighting style, two skills and an ultimate, level each class up by winning rounds and spend points in its skill tree to unlock perks and new skills, then fight a red stick figure that fights back, survive escalating waves of enemies with bosses and power-ups, or fight a friend online with a room code. Combos, parries, chase moves, wall runs and a movable button layout in a graph-paper arena under a cinematic third-person camera. Similar to arena brawlers and class-based action games.">
+<meta name="claude:search" content="A 3D stick figure fighting game prototype for the browser with touch, keyboard or controller. Pick a Brawler, Ninja or Knight, level each class up and spend points in its skill tree, then fight a red stick figure that fights back, survive waves of enemies with bosses and power-ups, or fight a friend online. Combos, parries, skill cancels and combo breakers, chase moves and wall runs in a graph-paper arena under a cinematic camera. Similar to arena brawlers and class-based action games.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -223,7 +223,7 @@ body.waves #bTgt,body.editing #bTgt{display:grid}
 <body>
 <canvas id="game"></canvas>
 
-<div class="chip">Prototype 6 · training<span id="fps"></span></div>
+<div class="chip">Prototype 6.1 · training<span id="fps"></span></div>
 <div id="bars">
   <div class="bar p"><div class="lbl"><span id="nameP">You</span><small id="winsP"></small></div><i><em id="hpPt"></em><b id="hpP"></b></i></div>
   <div class="bar f"><div class="lbl"><span id="nameF">Red</span><small id="winsF"></small></div><i><em id="hpFt"></em><b id="hpF"></b></i></div>
@@ -262,7 +262,7 @@ body.waves #bTgt,body.editing #bTgt{display:grid}
 <div id="start" class="overlay ui">
   <div class="card">
     <h1>Stick <em>fighter</em></h1>
-    <p>Prototype 6: waves. Pick a class; each has its own fighting style, two skills and an Ultimate. Fight Red one on one, survive <b>Waves</b> of enemies with a boss every 5 waves and a power-up after each, or play a friend online. Everything you play earns XP for your class; spend points in <b>Skills</b> on perks and new skills. Turn your phone sideways for the best view.</p>
+    <p>Prototype 6.1: gentler waves, plus skills that cancel your attacks or Break you out of a combo. Pick a class; each has its own fighting style, two skills and an Ultimate. Fight Red one on one, survive <b>Waves</b> of enemies with a boss every 5 waves and a power-up after each, or play a friend online. Everything you play earns XP for your class; spend points in <b>Skills</b> on perks and new skills. Turn your phone sideways for the best view.</p>
     <p id="startMsg" class="err" hidden></p>
     <h2 class="pickhead">Pick your class <button id="skillsBtn" class="ghost sm">Skills</button></h2>
     <div id="classes" class="classes"></div>
@@ -300,6 +300,7 @@ body.waves #bTgt,body.editing #bTgt{display:grid}
       <li><b>Guard just as a hit lands</b>: parry. <b>Dash through an attack</b>: dodge</li>
       <li><b>Skills</b>: rounds against Red and online rounds give XP. Each level is a point for your class's tree: perks, upgrades and two new skills per class (Shoulder Charge, Suplex, Smoke Bomb, Grappling Hook, War Cry, Lance Charge)</li>
       <li><b>Waves</b>: grunts come in groups, brutes shrug off light hits, shield enemies block from the front (break the shield or hit them from behind), throwers keep their distance. A boss every 5 waves. Pick a power-up after each wave</li>
+      <li><b>Skills cancel your attacks</b> at any point after the startup, for new combos. <b>Getting hit, juggled, knocked down or grabbed? Press a ready skill</b> to Break out (that skill's cooldown doubles)</li>
       <li><b>Getting juggled? Press Jump</b> to recover in the air</li>
       <li><b>Jump at a wall while holding toward it</b>: run up it, then wall jump</li>
     </ul>
@@ -342,6 +343,7 @@ body.waves #bTgt,body.editing #bTgt{display:grid}
         <li><b>Guard just as a hit lands</b>: parry. <b>Dash through an attack</b>: dodge</li>
         <li><b>Skills</b>: rounds against Red and online rounds give XP. Each level is a point for your class's tree: perks, upgrades and two new skills per class (Shoulder Charge, Suplex, Smoke Bomb, Grappling Hook, War Cry, Lance Charge)</li>
       <li><b>Waves</b>: grunts come in groups, brutes shrug off light hits, shield enemies block from the front (break the shield or hit them from behind), throwers keep their distance. A boss every 5 waves. Pick a power-up after each wave</li>
+      <li><b>Skills cancel your attacks</b> at any point after the startup, for new combos. <b>Getting hit, juggled, knocked down or grabbed? Press a ready skill</b> to Break out (that skill's cooldown doubles)</li>
       <li><b>Getting juggled? Press Jump</b> to recover in the air</li>
         <li><b>Jump at a wall while holding toward it</b>: run up it, then wall jump</li>
       </ul>

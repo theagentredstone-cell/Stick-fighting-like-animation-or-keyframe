@@ -19,6 +19,9 @@ const LEGS = { lLx: -0.45, lLz: 0.14, kL: 0.6, lRx: 0.35, lRz: 0.16, kR: 0.55 };
 const CROUCH = { bodyY: 0.6, lLx: -1.0, lLz: 0.2, kL: 1.7, lRx: -0.5, lRz: 0.2, kR: 1.5 };
 
 
+// did the grabbed fighter Break free? Locally we can see their state; online the other side tells us.
+const escaped = (foe, s) => !foe || (foe.puppetMode ? !!s.broken : foe.state !== 'grabbed');
+
 // reach out and try to grab: shared by Grab and Suplex. Returns true when the grab connects.
 function reachGrab(f, foe, game, s) {
   const d = f.dir;
@@ -96,6 +99,7 @@ const grab = {
       if (reachGrab(f, foe, game, s)) s.phase = 'hold';
     } else if (s.phase === 'hold') {
       f.vel.set(0, 0, 0);
+      if (escaped(foe, s)) { s.phase = 'miss'; s.ht = s.t; return false; }
       if (foe && foe.state === 'grabbed') foe.holdAt(f.pos.x + d.x * 0.45, f.pos.y + 1.75, f.pos.z + d.z * 0.45, f.yaw);
       if (s.t - s.ht > 0.38) {
         s.phase = 'toss'; s.ht = s.t;
@@ -524,6 +528,7 @@ const suplex = {
       if (reachGrab(f, foe, game, s)) s.phase = 'lift';
     } else if (s.phase === 'lift') {
       f.vel.set(0, 0, 0);
+      if (escaped(foe, s)) { s.phase = 'miss'; s.ht = s.t; return false; }
       if (foe && foe.state === 'grabbed') foe.holdAt(f.pos.x + d.x * 0.15, f.pos.y + 2.25, f.pos.z + d.z * 0.15, f.yaw);
       if (s.t - s.ht > 0.32) {
         s.phase = 'slam'; s.ht = s.t;

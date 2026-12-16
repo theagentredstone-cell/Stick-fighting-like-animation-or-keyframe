@@ -93,6 +93,7 @@ const waves = new Waves({
   scene, world, fx, sfx, player,
   callout: (t, c, big) => callout(t, c, big),
   mult: () => comboMult(),
+  diff: () => settings.diff,
   onClear: (n) => showPick(n),
   onOver: () => showOver(),
 });
@@ -189,7 +190,11 @@ function showCombo() {
   comboEl.classList.add('pop');
 }
 let calloutT = 0;
+let calloutBigAt = -9, calloutQ = null;
 function callout(text, color = '#d23a2f', big = false) {
+  const now = performance.now() / 1000;
+  if (big && now - calloutBigAt < 0.9) { calloutQ = { text, color, at: calloutBigAt + 0.9 }; return; }
+  if (big) calloutBigAt = now;
   calloutEl.textContent = text;
   calloutEl.style.color = color;
   calloutEl.classList.toggle('big', big);
@@ -349,6 +354,15 @@ function fxBounce(f) {
   if (f === foe) { combo.dmg += 3; combo.t = 1.4; showCombo(); }
   callout('Ground bounce!', colorOf(f === player ? foe : player));
 }
+function fxBreak(f) {
+  const y = f.pos.y + 1 * f.scale;
+  fx.puff(f.pos.x, y, f.pos.z, 1.4 * f.scale, 8, INK, 0.9);
+  fx.ring(f.pos.x, y, f.pos.z, 2.2 * f.scale, 0xffffff);
+  fx.ring(f.pos.x, y, f.pos.z, 1.4 * f.scale, INK);
+  cam.addTrauma(f === player ? 0.3 : 0.2);
+  sfx.play('break');
+  callout('Break!', colorOf(f));
+}
 function fxTech(f) {
   fx.ring(f.pos.x, f.pos.y + 1, f.pos.z, 1.2, f.mat.color.getHex());
   sfx.play('jump2');
@@ -423,6 +437,11 @@ const game = {
     sfx.play('chase');
     if (f === player) cam.fovKick = 9;
     if (online.on && f === player) net.send({ t: 'fx', k: 'chase' });
+  },
+  // Break: a skill used to escape being hit
+  onBreak(f) {
+    fxBreak(f);
+    if (online.on && f === player) net.send({ t: 'fx', k: 'break' });
   },
   onTech(f) {
     fxTech(f);
@@ -614,6 +633,10 @@ function onNetMsg(m) {
       if (m.k === 'splat' && Array.isArray(m.n)) fxSplat(foe, [+m.n[0] || 0, +m.n[1] || 0]);
       else if (m.k === 'bounce') fxBounce(foe);
       else if (m.k === 'tech') fxTech(foe);
+      else if (m.k === 'break') {
+        fxBreak(foe);
+        if (player.state === 'skill' && player.skill) player.skill.broken = true; // a grab I had on them fails
+      }
       else if (m.k === 'chase') sfx.play('chase');
       else if (m.k === 'down') { sfx.play('thud', Math.min(1, (+m.v || 5) / 15)); cam.addTrauma(0.1); }
       else if (m.k === 'dodge') { sfx.play('dodge'); callout('Dodge!', colorOf(player)); }
@@ -1135,19 +1158,8 @@ function drawWaveHud() {
 // ---------- loop ----------
 const fpsEl = $('fps');
 let last = performance.now(), fpsAcc = 0, fpsN = 0, cue = false;
-function frame(now) {
-  requestAnimationFrame(frame);
-  const rdt = Math.min(0.05, Math.max(0, (now - last) / 1000));
-  last = now;
-
-  const inp = input.poll(rdt);
-  const yaw = cam.yaw;
-  const wx = -Math.cos(yaw) * inp.mx + Math.sin(yaw) * inp.my;
-  const wz = Math.sin(yaw) * inp.mx + Math.cos(yaw) * inp.my;
-  if (!game.paused && !(round.over && player.ko)) {
-    player.feed({ mx: wx, mz: wz, jump: inp.jump, jumpHeld: inp.jumpHeld, attack: inp.attack, dash: inp.dash, guard: inp.guard, s1: inp.s1, s2: inp.s2, ult: inp.ult });
-  }
-
+// one simulation step (the test bot can run several per frame with game.warp)
+function stepSim(rdt, inp) {
   if (online.on) game.hitstop = Math.min(game.hitstop, 0.06);
   let sdt = 0;
   if (game.paused) sdt = 0;
@@ -1208,6 +1220,29 @@ function frame(now) {
     // training dummy heals between combos
     if (!online.on && !waves.on && !fighting() && foe.state === 'move' && combo.t <= 0) foe.hp = foe.maxHp;
   }
+  shots.update(sdt, game);
+  return sdt;
+}
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  const rdt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+  last = now;
+
+  const inp = input.poll(rdt);
+  const yaw = cam.yaw;
+  const wx = -Math.cos(yaw) * inp.mx + Math.sin(yaw) * inp.my;
+  const wz = Math.sin(yaw) * inp.mx + Math.cos(yaw) * inp.my;
+  if (!game.paused && !(round.over && player.ko)) {
+    player.feed({ mx: wx, mz: wz, jump: inp.jump, jumpHeld: inp.jumpHeld, attack: inp.attack, dash: inp.dash, guard: inp.guard, s1: inp.s1, s2: inp.s2, ult: inp.ult });
+  }
+
+  let sdt = 0;
+  const warp = !online.on && game.warp > 1 ? game.warp | 0 : 1;
+  for (let w = 0; w < warp; w++) {
+    if (game.bot && !game.paused) player.feed(game.bot(rdt));
+    sdt = stepSim(rdt, w === 0 ? inp : {});
+  }
   if (round.over && !game.paused) {
     round.t -= rdt;
     if (round.t <= 0) {
@@ -1220,6 +1255,7 @@ function frame(now) {
     }
   }
   if (calloutT > 0 && (calloutT -= rdt) <= 0) calloutEl.classList.remove('pop');
+  if (calloutQ && now / 1000 >= calloutQ.at) { const q = calloutQ; calloutQ = null; callout(q.text, q.color, true); }
   if (levelUpT > 0 && (levelUpT -= rdt) <= 0) { callout(levelUpText, '#f2b705', true); sfx.play('ult'); }
   if (xpToastT > 0 && (xpToastT -= rdt) <= 0) xpToastEl.classList.remove('show');
 
@@ -1232,7 +1268,6 @@ function frame(now) {
     hint.classList.toggle('show', c);
   }
 
-  shots.update(sdt, game);
   player.trail.update(rdt); foe.trail.update(rdt);
   if (waves.on) for (const s of waves.activeSlots()) s.f.trail.update(rdt);
   drawSkills();

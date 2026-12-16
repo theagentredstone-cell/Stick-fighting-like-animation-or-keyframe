@@ -280,6 +280,7 @@ export class Sfx {
       case 'splat': this.tone(120, 30, 0.35, 0.65); this.hiss(900, 200, 0.25, 0.35, 0.7, 'lowpass'); break;
       case 'bounce': this.tone(150 * r, 40, 0.25, 0.5); this.hiss(600, 150, 0.18, 0.25, 0.7, 'lowpass'); break;
       case 'thud': this.tone(90 * r, 35, 0.2, 0.25 * v + 0.05); break;
+      case 'break': this.hiss(5200, 1400, 0.2, 0.22, 1.6); this.tone(620 * r, 1240, 0.16, 0.08, 'triangle'); this.tone(160, 60, 0.18, 0.25); break;
       case 'block': this.hiss(3200, 1800, 0.05, 0.2, 2); this.tone(420 * r, 300, 0.07, 0.1, 'square'); break;
       case 'parry':
         this.tone(880, 1320, 0.18, 0.16, 'triangle'); this.tone(1320, 1760, 0.3, 0.09, 'sine', 0.05);
