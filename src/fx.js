@@ -3,6 +3,20 @@ import * as THREE from 'three';
 const UP = new THREE.Vector3(0, 1, 0);
 const tmp = new THREE.Vector3();
 
+// family mode: hits make bright cartoon stars instead of ink splatter
+const STAR_COLS = [0xffb700, 0xff8a00, 0x2ec5ff, 0xff5fa2, 0xffd23f];
+function starGeometry() {
+  const s = new THREE.Shape();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 ? 0.45 : 1, a = (i / 10) * Math.PI * 2 - Math.PI / 2;
+    if (i) s.lineTo(Math.cos(a) * r, Math.sin(a) * r); else s.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+  }
+  s.closePath();
+  return new THREE.ShapeGeometry(s);
+}
+// dark ink colours: in family mode they turn bright
+const isInk = (c) => { const r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255; return 0.3 * r + 0.59 * g + 0.11 * b < 80; };
+
 // Ink droplets, splat marks, impact rings and dash afterimages.
 export class FX {
   constructor(scene, world) {
@@ -47,10 +61,47 @@ export class FX {
     this.pi = 0;
     this.ghostSets = new Map();
     this.budget = 1; // particle multiplier: wave mode lowers it when many enemies are around
+    // family mode stars
+    const starGeo = starGeometry();
+    this.starPool = Array.from({ length: 48 }, () => {
+      const m = new THREE.Mesh(starGeo, new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+      m.visible = false; m.renderOrder = 5; scene.add(m);
+      return { m, v: new THREE.Vector3(), life: 0, dur: 0.5, s: 0.15, spin: 0, rot: 0 };
+    });
+    this.sti = 0;
+    this.family = false;
+  }
+
+  // family mode on: no ink droplets or marks anywhere, bright cartoon impacts instead
+  setFamily(on) {
+    this.family = !!on;
+    if (this.family) {
+      this.clearMarks();
+      for (const d of this.drops) { d.life = 0; d.m.visible = false; }
+    }
+  }
+
+  // a burst of bright stars flying along (dx,dz): the family-friendly hit effect
+  stars(x, y, z, dx, dz, n, power = 1) {
+    n = Math.max(2, Math.min(10, Math.round(n * 0.6 * this.budget)));
+    for (let i = 0; i < n; i++) {
+      const p = this.starPool[this.sti];
+      this.sti = (this.sti + 1) % this.starPool.length;
+      p.m.position.set(x, y, z);
+      const sp = (1.5 + Math.random() * 4) * power;
+      p.v.set(dx * sp + (Math.random() - 0.5) * 6, 1 + Math.random() * 4, dz * sp + (Math.random() - 0.5) * 6);
+      p.life = p.dur = 0.35 + Math.random() * 0.25;
+      p.s = (0.16 + Math.random() * 0.16) * Math.max(0.8, power);
+      p.rot = Math.random() * 6.28; p.spin = (Math.random() - 0.5) * 16;
+      p.m.material.color.setHex(STAR_COLS[(Math.random() * STAR_COLS.length) | 0]);
+      p.m.visible = true;
+    }
+    if (n >= 6) this.puff(x, y, z, 0.5 * power, 3, 0xffffff, 0.4);
   }
 
   // a puff of smoke: n soft balls that swell and fade
   puff(x, y, z, size = 1, n = 6, color = 0x3a3d46, dur = 1.1) {
+    if (this.family && isInk(color)) color = 0xffffff; // ink bursts become white cartoon puffs
     for (let i = 0; i < n; i++) {
       const p = this.puffs[this.pi];
       this.pi = (this.pi + 1) % this.puffs.length;
@@ -69,6 +120,7 @@ export class FX {
     const s = this.shocks[this.si];
     this.si = (this.si + 1) % this.shocks.length;
     s.m.position.set(x, y + 0.04, z);
+    s.m.material.color.setHex(this.family ? 0xffc21a : 0x15171f);
     s.life = s.dur = big ? 0.55 : 0.38;
     s.r = r;
     s.m.visible = true;
@@ -89,6 +141,7 @@ export class FX {
 
   // burst of ink droplets flying along (dx,dz)
   splash(x, y, z, dx, dz, color, n, power = 1) {
+    if (this.family) { this.stars(x, y, z, dx, dz, n, power); return; }
     n = Math.max(1, Math.round(n * this.budget));
     for (let i = 0; i < n; i++) {
       const d = this.drops.find((p) => p.life <= 0) || this.drops[(Math.random() * this.drops.length) | 0];
@@ -104,6 +157,7 @@ export class FX {
   }
 
   decal(x, y, z, nx, ny, nz, size, color) {
+    if (this.family) return; // no stains or marks in family mode
     const m = this.decals[this.di];
     this.di = (this.di + 1) % this.decals.length;
     m.material = this.decalMat(color);
@@ -118,7 +172,7 @@ export class FX {
     const r = this.rings[this.ri];
     this.ri = (this.ri + 1) % this.rings.length;
     r.m.position.set(x, y, z);
-    r.m.material.color.setHex(color);
+    r.m.material.color.setHex(this.family && isInk(color) ? 0xffc21a : color);
     r.life = r.dur = 0.2 + 0.08 * s;
     r.s = s;
     r.m.visible = true;
@@ -197,6 +251,20 @@ export class FX {
       p.m.position.addScaledVector(p.v, realDt);
       p.m.scale.setScalar(p.s * (0.4 + 0.9 * Math.sqrt(k)));
       p.m.material.opacity = (1 - k) * 0.55;
+      if (p.life <= 0) p.m.visible = false;
+    }
+    for (const p of this.starPool) {
+      if (p.life <= 0) continue;
+      p.life -= realDt;
+      const k = 1 - Math.max(0, p.life) / p.dur;
+      p.v.y -= 9 * realDt;
+      p.v.multiplyScalar(Math.exp(-3 * realDt));
+      p.m.position.addScaledVector(p.v, realDt);
+      p.rot += p.spin * realDt;
+      p.m.quaternion.copy(camera.quaternion);
+      p.m.rotateZ(p.rot);
+      p.m.scale.setScalar(p.s * (k < 0.2 ? 0.5 + k * 2.5 : 1 - (k - 0.2) * 0.6));
+      p.m.material.opacity = k < 0.6 ? 1 : (1 - k) / 0.4;
       if (p.life <= 0) p.m.visible = false;
     }
     for (const r of this.rings) {

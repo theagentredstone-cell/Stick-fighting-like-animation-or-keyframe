@@ -20,7 +20,7 @@ const $ = (id) => document.getElementById(id);
 const BLUE = 0x2f5bd8, RED = 0xd23a2f, INK = 0x15171f;
 
 // ---------- settings (remembered on this device) ----------
-const settings = { cam: 'normal', shake: 'on', opp: 'fight', diff: 'normal', sound: 'on', quality: 'high', cls: 'brawler', foeCls: 'random', wpn: {}, match: 'off' };
+const settings = { cam: 'normal', shake: 'on', splatter: 'on', opp: 'fight', diff: 'normal', sound: 'on', quality: 'high', cls: 'brawler', foeCls: 'random', wpn: {}, match: 'off' };
 try {
   const saved = JSON.parse(localStorage.getItem('sf-settings') || '{}');
   delete saved.dummy; // replaced by "opp" in prototype 2
@@ -126,7 +126,7 @@ const perks = new Perks({
   // a shadow clone: live (copies attacks) if its owner is simulated here; shown on my friend's screen too
   clone: (f, o, local) => {
     const k = clones.spawn(f, { ...o, live: !f.puppetMode });
-    if (!local && online.on && net && f === player) net.send({ t: 'fx', k: 'clone', o: { x: o.x, y: o.y, z: o.z, life: Math.min(8, o.life || 5), side: o.side || 1, follow: !!o.follow } });
+    if (!local && online.on && net && f === player) net.send({ t: 'fx', k: 'clone', o: { x: o.x, y: o.y, z: o.z, life: Math.min(8, o.life || 5), side: o.side || 1, follow: !!o.follow, kind: o.kind || 'step' } });
     return k;
   },
   // Explosive Throw online: I was the one thrown, so my friend's game makes the blast
@@ -180,7 +180,7 @@ const waves = new Waves({
   callout: (t, c, big) => callout(t, c, big),
   mult: () => comboMult(),
   diff: () => settings.diff,
-  onClear: (n) => showPick(n),
+  onClear: (n) => { clones.clearTemp(); showPick(n); },
   onOver: () => showOver(),
 });
 let target = null, manualTargetT = 0;
@@ -430,7 +430,7 @@ function fxSplat(f, n) {
   fx.splash(x, y, z, n[0], n[1], INK, 14, 1.2);
   sfx.play('splat');
   if (f === foe) { combo.dmg += 4; combo.t = 1.4; showCombo(); }
-  callout('Wall splat!', colorOf(f === player ? foe : player));
+  callout(settings.splatter === 'off' ? 'Wall bounce!' : 'Wall splat!', colorOf(f === player ? foe : player));
 }
 function fxBounce(f) {
   game.hitstop = 0.06;
@@ -460,7 +460,7 @@ function countCombo(dmg) {
   combo.hits++; combo.dmg += dmg; combo.t = 1.4;
   showCombo();
 }
-// wall splats and ground bounces hurt a little too
+// wall splats (wall bounces in family mode) and ground bounces hurt a little too
 function bonusDamage(f, n) {
   if (online.on && online.practice) return;
   if (f.puppetMode || f.ko) return; // my friend's screen handles their own health
@@ -799,7 +799,8 @@ function onNetMsg(m) {
         hz.spawn(foe, spec, false);
       } else if (m.k === 'clone' && m.o && typeof m.o === 'object') {
         const n = (v) => (Number.isFinite(+v) ? Math.max(-60, Math.min(60, +v)) : 0);
-        clones.spawn(foe, { x: n(m.o.x), y: n(m.o.y), z: n(m.o.z), life: Math.min(8, Math.max(0.2, n(m.o.life))), side: m.o.side < 0 ? -1 : 1, follow: !!m.o.follow, uses: 1e9, live: false, tgt: player });
+        const kind = m.o.kind === 'dance' ? 'dance' : 'step'; // army clones are drawn locally, never sent
+        clones.spawn(foe, { kind, x: n(m.o.x), y: n(m.o.y), z: n(m.o.z), life: Math.min(8, Math.max(0.2, n(m.o.life))), side: m.o.side < 0 ? -1 : 1, follow: !!m.o.follow, uses: 1e9, live: false, tgt: player });
       } else if (m.k === 'boom' && Array.isArray(m.p)) {
         // I threw my friend and they exploded on landing: the blast is mine to run
         const [x, y, z] = m.p.map((v) => +v || 0);
@@ -892,6 +893,7 @@ let lastOpp = settings.opp, lastDiff = settings.diff, lastFoeCls = settings.foeC
 function applySettings() {
   cam.preset = CAM_PRESETS[settings.cam] || CAM_PRESETS.normal;
   cam.shakeOn = settings.shake === 'on';
+  fx.setFamily(settings.splatter === 'off'); // family mode: visual only, my screen only
   sfx.on = settings.sound === 'on';
   ai.D = DIFFICULTY[settings.diff] || DIFFICULTY.normal;
   applyQuality();
@@ -1508,4 +1510,4 @@ function frame(now) {
   if (fpsAcc > 0.5) { fpsEl.textContent = `${Math.round(fpsN / fpsAcc)} fps`; fpsAcc = 0; fpsN = 0; }
 }
 requestAnimationFrame(frame);
-window.__sf = { startTraining, endTraining, get training() { return training; }, hz, clones, perks, timers, later, spawnHazard, MOVES, player, foe, dummy: foe, cam, game, input, ai, round, settings, online, layout, shots, CLASSES, pickWeapon, pickClass, progress, skillsUI, applyMine, resetPositions, startRound, waves, startWaves, stopWaves, cycleTarget, get target() { return target; }, get net() { return net; } };
+window.__sf = { fx, startTraining, endTraining, get training() { return training; }, hz, clones, perks, timers, later, spawnHazard, MOVES, player, foe, dummy: foe, cam, game, input, ai, round, settings, online, layout, shots, CLASSES, pickWeapon, pickClass, progress, skillsUI, applyMine, resetPositions, startRound, waves, startWaves, stopWaves, cycleTarget, get target() { return target; }, get net() { return net; } };

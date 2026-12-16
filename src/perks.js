@@ -179,7 +179,7 @@ export class Perks {
     } else if (name === 'stepDone') {
       // Shadow Clone: a clone stays where you left and slides in to copy your next 3 attacks
       if (this.has(f, 'n_clone')) {
-        c.clone(f, { x: data.from.x, y: data.from.y, z: data.from.z, yaw: f.yaw, life: 6, uses: 3, power: 0.5, tgt: data.foe });
+        c.clone(f, { kind: 'step', x: data.from.x, y: data.from.y, z: data.from.z, yaw: f.yaw, life: 6, uses: 3, power: 0.5, tgt: data.foe });
         c.fx.puff(data.from.x, data.from.y + 0.8, data.from.z, 1, 3, COL.violet, 0.6);
       }
       if (this.has(f, 'n_vanish')) { f.hidden = Math.max(f.hidden, 2); f.ambushT = 2.2; }
@@ -354,20 +354,20 @@ export class Perks {
       }
     }
     // Shadow Army: two clones always at your side
-    if (this.has(f, 'n_army') && c.clones.count(f, true) < 2 && !f.ko && f.root.visible) {
+    if (this.has(f, 'n_army') && c.clones.countKind(f, 'army') < 2 && !f.ko && f.root.visible) {
       for (const side of [-1, 1]) {
-        if (c.clones.list.some((k) => k.owner === f && k.follow && k.side === side && !k.dead)) continue;
-        c.clone(f, { x: f.pos.x - side * 1.1, y: f.pos.y, z: f.pos.z, yaw: f.yaw, follow: true, side, power: 0.35, uses: 1e9, life: 1e9 }, true);
+        if (c.clones.list.some((k) => k.owner === f && k.kind === 'army' && k.side === side && !k.dead)) continue;
+        c.clone(f, { kind: 'army', x: f.pos.x - side * 1.1, y: f.pos.y, z: f.pos.z, yaw: f.yaw, follow: true, side, power: 0.35, uses: 1e9, life: 1e9 }, true);
       }
     }
   }
 
   // my friend's fighter online: only show what it wears (its own game runs its perks)
   puppet(f) {
-    if (this.has(f, 'n_army') && this.c.clones.count(f, true) < 2 && f.root.visible) {
+    if (this.has(f, 'n_army') && this.c.clones.countKind(f, 'army') < 2 && !f.ko && f.root.visible) {
       for (const side of [-1, 1]) {
-        if (this.c.clones.list.some((k) => k.owner === f && k.follow && k.side === side && !k.dead)) continue;
-        this.c.clone(f, { x: f.pos.x - side * 1.1, y: f.pos.y, z: f.pos.z, yaw: f.yaw, follow: true, side, power: 0, uses: 1e9, life: 1e9 }, true);
+        if (this.c.clones.list.some((k) => k.owner === f && k.kind === 'army' && k.side === side && !k.dead)) continue;
+        this.c.clone(f, { kind: 'army', x: f.pos.x - side * 1.1, y: f.pos.y, z: f.pos.z, yaw: f.yaw, follow: true, side, power: 0, uses: 1e9, life: 1e9 }, true);
       }
     }
   }
@@ -397,7 +397,7 @@ export class Perks {
     if (!foe || foe.ko) return;
     for (const side of [-1, 1]) {
       const a = f.yaw + side * 1.9;
-      const k = c.clone(f, { x: foe.pos.x + Math.sin(a) * 1.6, y: foe.pos.y, z: foe.pos.z + Math.cos(a) * 1.6, yaw: f.yaw, life: 1.9, uses: 0, power: 0.4, tgt: foe, follow: true, side });
+      const k = c.clone(f, { kind: 'dance', x: foe.pos.x + Math.sin(a) * 1.6, y: foe.pos.y, z: foe.pos.z + Math.cos(a) * 1.6, yaw: f.yaw, life: 1.9, uses: 0, power: 0.4, tgt: foe, follow: true, side });
       if (!k || f.puppetMode) continue;
       for (let i = 0; i < 4; i++) c.later(0.25 + i * 0.22 + (side > 0 ? 0.1 : 0), () => { if (!foe.ko && !k.dead) { k.lunge = 0.15; c.hit(f, foe, 'cloneStrike', foe.pos.x, foe.pos.y + 1, foe.pos.z, { src: 'clone' }); } });
       c.later(1.35 + (side > 0 ? 0.12 : 0), () => { if (!foe.ko && !k.dead) { k.lunge = 0.2; c.hit(f, foe, 'cloneFinisher', foe.pos.x, foe.pos.y + 1, foe.pos.z, { src: 'clone' }); } });

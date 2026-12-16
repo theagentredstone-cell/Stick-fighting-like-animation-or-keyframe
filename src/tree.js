@@ -67,7 +67,7 @@ export const TREES = {
       { id: 'b_chain', name: 'Chain Grab', tier: 3, choice: true, what: 'After a throw or suplex, you grab them again.',
         desc: 'When a Grab or Suplex finishes, you snatch them again for a second throw if they are still in reach.' },
       { id: 'b_bowl', name: 'Bowling', tier: 3, choice: true, what: 'Throws fling them 60% farther, knocking over what they hit.',
-        desc: 'Throws send enemies much farther. They knock over anyone they crash into, and wall splats from throws hurt three times as much.' },
+        desc: 'Throws send enemies much farther. They knock over anyone they crash into, and throws that slam them into walls hurt three times as much.' },
       { id: 'b_pile', name: 'Piledriver', tier: 4, what: 'Your air slam grabs them and piledrives them into the floor.',
         desc: 'When the slam at the end of your air combo connects, you grab them and drive them into the floor with a shockwave.' },
       { id: 'b_swing', name: 'Giant Swing', tier: 5, uses: 'grab', what: 'Grab spins your victim around, smashing everyone nearby.',

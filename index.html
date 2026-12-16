@@ -324,7 +324,7 @@ body.training #bars,body.training .chip{display:none!important}
 <body>
 <canvas id="game"></canvas>
 
-<div class="chip">Prototype 7 · training<span id="fps"></span></div>
+<div class="chip">Prototype 7.1 · training<span id="fps"></span></div>
 <div id="bars">
   <div class="bar p"><div class="lbl"><span id="nameP">You</span><small id="winsP"></small></div><i><em id="hpPt"></em><b id="hpP"></b></i></div>
   <div class="bar f"><div class="lbl"><span id="nameF">Red</span><small id="winsF"></small></div><i><em id="hpFt"></em><b id="hpF"></b></i></div>
@@ -402,6 +402,7 @@ body.training #bars,body.training .chip{display:none!important}
       <li><b>Skills</b>: rounds against Red and online rounds give XP. Each level is a point for your class's tree: perks, upgrades and two new skills per class (Shoulder Charge, Suplex, Smoke Bomb, Grappling Hook, War Cry, Lance Charge)</li>
       <li><b>Waves</b>: grunts come in groups, brutes shrug off light hits, shield enemies block from the front (break the shield or hit them from behind), throwers keep their distance. A boss every 5 waves. Pick a power-up after each wave</li>
       <li><b>Skills cancel your attacks</b> at any point after the startup, for new combos. <b>Getting hit, juggled, knocked down or grabbed? Press a ready skill</b> to Break out (that skill's cooldown doubles)</li>
+      <li><b>Family mode</b>: turn off splatter in settings</li>
       <li><b>Getting juggled? Press Jump</b> to recover in the air</li>
       <li><b>Jump at a wall while holding toward it</b>: run up it, then wall jump</li>
     </ul>
@@ -419,6 +420,7 @@ body.training #bars,body.training .chip{display:none!important}
     <div class="setting"><span>Touch buttons</span><button id="editLayout" class="ghost">Edit button layout</button></div>
     <div class="setting"><span>Camera motion</span><div class="seg"><button data-set="cam" data-val="calm">Calm</button><button data-set="cam" data-val="normal">Normal</button><button data-set="cam" data-val="wild">Wild</button></div></div>
     <div class="setting"><span>Screen shake</span><div class="seg"><button data-set="shake" data-val="on">On</button><button data-set="shake" data-val="off">Off</button></div></div>
+    <div class="setting"><span>Splatter</span><div class="seg"><button data-set="splatter" data-val="on">On</button><button data-set="splatter" data-val="off">Off (family friendly)</button></div></div>
     <div id="onlineSet" hidden>
       <div class="setting"><span>Online match</span><div class="seg"><button data-match="practice">Practice</button><button data-match="rounds">Real rounds</button></div></div>
       <div class="setting"><span>Levels</span><div class="seg"><button data-fair="off">Count</button><button data-fair="on">Fair fight</button></div></div>
@@ -445,6 +447,7 @@ body.training #bars,body.training .chip{display:none!important}
         <li><b>Skills</b>: rounds against Red and online rounds give XP. Each level is a point for your class's tree: perks, upgrades and two new skills per class (Shoulder Charge, Suplex, Smoke Bomb, Grappling Hook, War Cry, Lance Charge)</li>
       <li><b>Waves</b>: grunts come in groups, brutes shrug off light hits, shield enemies block from the front (break the shield or hit them from behind), throwers keep their distance. A boss every 5 waves. Pick a power-up after each wave</li>
       <li><b>Skills cancel your attacks</b> at any point after the startup, for new combos. <b>Getting hit, juggled, knocked down or grabbed? Press a ready skill</b> to Break out (that skill's cooldown doubles)</li>
+      <li><b>Family mode</b>: turn off splatter in settings</li>
       <li><b>Getting juggled? Press Jump</b> to recover in the air</li>
         <li><b>Jump at a wall while holding toward it</b>: run up it, then wall jump</li>
       </ul>

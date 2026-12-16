@@ -385,12 +385,28 @@ export class Hazards {
 // A clone is drawn by copying its owner's current pose to another spot, so it always moves the
 // way its owner moves. Live clones (on the owner's own screen) also copy the owner's attacks.
 const CLONE_MAT = new THREE.MeshBasicMaterial({ color: 0x3b2a6e, transparent: true, opacity: 0.6, depthWrite: false });
+// kinds: 'army' (Shadow Army, permanent, at most one per side), 'step' (Shadow Clone, only one at a time),
+// 'dance' (Shadow Dance, lasts for the Ultimate only). Hard cap per fighter so nothing can stack up.
+const MAX_CLONES = 5;
 
 export class Clones {
   constructor(scene) { this.scene = scene; this.list = []; this.m = new THREE.Matrix4(); this.m2 = new THREE.Matrix4(); }
 
-  // opts: x, z, y, yaw, life, uses, power, follow (stays with the owner), side (-1 / 1), live, tgt
+  // opts: x, z, y, yaw, life, uses, power, follow (stays with the owner), side (-1 / 1), live, tgt, kind
   spawn(owner, opts) {
+    const kind = opts.kind || 'step';
+    const mine = () => this.list.filter((c) => c.owner === owner && !c.dead);
+    // an army clone on this side already exists: keep it
+    if (kind === 'army') { const same = mine().find((c) => c.kind === 'army' && c.side === (opts.side || 1)); if (same) return same; }
+    // a new Shadow Step clone replaces the previous one; a new Dance replaces the last Dance
+    if (kind === 'step' || kind === 'dance') for (const c of mine()) if (c.kind === kind && (kind === 'step' || c.side === (opts.side || 1))) this.remove(c);
+    // hard cap: drop the oldest non-army clones first
+    let have = mine();
+    while (have.length >= MAX_CLONES) {
+      const old = have.find((c) => c.kind !== 'army') || have[0];
+      this.remove(old);
+      have = mine();
+    }
     const meshes = owner.meshes.map((src) => {
       const mm = new THREE.Mesh(src.geometry, CLONE_MAT);
       mm.matrixAutoUpdate = false; mm.frustumCulled = false;
@@ -400,7 +416,7 @@ export class Clones {
     const c = {
       owner, meshes, pos: new THREE.Vector3(opts.x, opts.y ?? owner.pos.y, opts.z), yaw: opts.yaw ?? owner.yaw,
       life: opts.life ?? 5, uses: opts.uses ?? 3, power: opts.power ?? 0.5, follow: !!opts.follow, side: opts.side || 1,
-      live: opts.live !== false, tgt: opts.tgt || null, t: 0, lunge: 0, alpha: 0,
+      live: opts.live !== false, tgt: opts.tgt || null, t: 0, lunge: 0, alpha: 0, kind,
     };
     this.list.push(c);
     return c;
@@ -417,12 +433,18 @@ export class Clones {
   }
 
   count(owner, follow) { return this.list.filter((c) => c.owner === owner && !c.dead && (follow === undefined || c.follow === follow)).length; }
+  countKind(owner, kind) { return this.list.filter((c) => c.owner === owner && !c.dead && c.kind === kind).length; }
+  // remove every clone of an owner except its permanent army (wave cleared, Ultimate over and so on)
+  clearTemp(owner) {
+    for (const c of this.list) if ((!owner || c.owner === owner) && c.kind !== 'army') this.remove(c);
+    this.list = this.list.filter((c) => !c.dead);
+  }
 
   // the owner started an attack: live clones copy it on whatever is nearest to them
   copy(owner, m, foes, hit, later) {
     for (const c of this.list) {
       if (c.dead || c.owner !== owner || !c.live || c.uses <= 0) continue;
-      if (!c.follow) c.uses--;
+      if (c.kind !== 'army') c.uses--;
       const tgt = nearest(c.pos, foes, 3.2);
       if (!tgt) continue;
       c.tgt = tgt; c.lunge = 0.18;
@@ -440,8 +462,9 @@ export class Clones {
       if (c.dead) continue;
       const o = c.owner;
       c.t += dt;
-      if (!c.follow) c.life -= dt;
-      if (c.life <= 0 || (!c.follow && c.uses <= 0 && c.lunge <= 0 && c.t > 0.4) || !o.root.visible) { this.remove(c); continue; }
+      c.life -= dt; // every clone runs out (the army's life is effectively endless)
+      const spent = c.kind === 'step' && c.uses <= 0 && c.lunge <= 0 && c.t > 0.4;
+      if (c.life <= 0 || spent || o.ko || !o.root.visible) { this.remove(c); continue; }
       // where to stand
       let tx, tz, ty = o.pos.y, face = o.yaw;
       const fs = foes ? foes(o) : [];
