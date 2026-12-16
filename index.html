@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Stick fighter prototype</title>
-<meta name="claude:search" content="A 3D stick figure fighting game prototype that runs in the browser with touch controls, keyboard or a game controller. Pick a Brawler, Ninja or Knight class, each with its own weapon, two skills and an ultimate, then fight a red stick figure that fights back or a friend online with a room code. Combos, parries, chase moves, wall runs and a movable button layout in a graph-paper arena under a cinematic third-person camera. Similar to arena brawlers and class-based action games.">
+<meta name="claude:search" content="A 3D stick figure fighting game prototype that runs in the browser with touch controls, keyboard or a game controller. Pick a Brawler, Ninja (karate or katana) or Knight class, each with its own fighting style, two skills and an ultimate, then fight a red stick figure that fights back or a friend online with a room code. Combos, parries, chase moves, wall runs and a movable button layout in a graph-paper arena under a cinematic third-person camera. Similar to arena brawlers and class-based action games.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -114,6 +114,9 @@ body.editing .lsel{outline:3px solid #f2b705!important}
 #editBar button{min-height:44px}
 /* class picker */
 .classes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:10px;margin:6px 0 4px}
+.clsWrap{display:grid;gap:6px;align-content:start}
+.seg.wpn{align-self:start}
+.seg.wpn button{flex:1 1 0;min-height:40px;font-size:14px}
 .clsCard{text-align:left;border:2px solid var(--line);border-radius:12px;background:transparent;padding:10px 12px;display:grid;gap:4px;align-content:start;min-height:44px}
 .clsCard strong{font:400 22px/1.1 'Permanent Marker',cursive}
 .clsCard .blurb{font-size:14px;line-height:1.35;color:var(--soft)}
@@ -159,7 +162,7 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
 <body>
 <canvas id="game"></canvas>
 
-<div class="chip">Prototype 4 · training<span id="fps"></span></div>
+<div class="chip">Prototype 4.1 · training<span id="fps"></span></div>
 <div id="bars">
   <div class="bar p"><div class="lbl"><span>You</span><small id="winsP"></small></div><i><em id="hpPt"></em><b id="hpP"></b></i></div>
   <div class="bar f"><div class="lbl"><span id="nameF">Red</span><small id="winsF"></small></div><i><em id="hpFt"></em><b id="hpF"></b></i></div>
@@ -195,7 +198,7 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
 <div id="start" class="overlay ui">
   <div class="card">
     <h1>Stick <em>fighter</em></h1>
-    <p>Prototype 4: pick a class. Each has its own weapon, two skills on a cooldown and an Ultimate that charges as you fight. Fight Red or a friend online. Turn your phone sideways for the best view.</p>
+    <p>Prototype 4.1: pick a class. Each has its own fighting style, two skills on a cooldown and an Ultimate that charges as you fight. The Ninja can fight with karate or a katana. Fight Red or a friend online. Turn your phone sideways for the best view.</p>
     <p id="startMsg" class="err" hidden></p>
     <h2>Pick your class</h2>
     <div id="classes" class="classes"></div>
@@ -223,11 +226,11 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
     </div>
     <h2>Try these</h2>
     <ul class="moves">
-      <li><b>Hit, Hit, Hit</b>: your class's 3-hit combo, ending in a launcher</li>
+      <li><b>Keep pressing Hit</b>: your class's combo, ending in a launcher (karate Ninja chains 5)</li>
       <li><b>After a launch, Dash or Jump</b>: fly after them (the buttons glow)</li>
-      <li><b>In the air, Hit ×3</b>: two air hits, then a slam</li>
+      <li><b>In the air, keep pressing Hit</b>: air hits, then a slam</li>
       <li><b>Brawler</b>: Ground Pound, Grab (beats guard), Ultimate Rage Rush</li>
-      <li><b>Ninja</b>: Kunai, Shadow Step (teleport behind them), Ultimate Thousand Cuts</li>
+      <li><b>Ninja</b>: Kunai, Shadow Step (teleport behind them). Karate: 5-hit chop and kick chain, Ultimate Thousand Strikes. Katana: Ultimate Thousand Cuts</li>
       <li><b>Knight</b>: Shield Bash (breaks guard), Whirlwind (shrugs off light hits), Ultimate Judgment</li>
       <li><b>Guard just as a hit lands</b>: parry. <b>Dash through an attack</b>: dodge</li>
       <li><b>Getting juggled? Press Jump</b> to recover in the air</li>
@@ -242,6 +245,7 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
   <div class="card">
     <h1>Settings</h1>
     <div class="setting"><span>Your class</span><div class="seg"><button data-set="cls" data-val="brawler">Brawler</button><button data-set="cls" data-val="ninja">Ninja</button><button data-set="cls" data-val="knight">Knight</button></div></div>
+    <div id="wpnRows"></div>
     <div class="setting"><span>Touch buttons</span><button id="editLayout" class="ghost">Edit button layout</button></div>
     <div class="setting"><span>Camera motion</span><div class="seg"><button data-set="cam" data-val="calm">Calm</button><button data-set="cam" data-val="normal">Normal</button><button data-set="cam" data-val="wild">Wild</button></div></div>
     <div class="setting"><span>Screen shake</span><div class="seg"><button data-set="shake" data-val="on">On</button><button data-set="shake" data-val="off">Off</button></div></div>
@@ -259,11 +263,11 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
     <details>
       <summary>Moves</summary>
       <ul class="moves">
-        <li><b>Hit, Hit, Hit</b>: your class's 3-hit combo, ending in a launcher</li>
+        <li><b>Keep pressing Hit</b>: your class's combo, ending in a launcher (karate Ninja chains 5)</li>
         <li><b>After a launch, Dash or Jump</b>: fly after them (the buttons glow)</li>
-        <li><b>In the air, Hit ×3</b>: two air hits, then a slam</li>
+        <li><b>In the air, keep pressing Hit</b>: air hits, then a slam</li>
         <li><b>Brawler</b>: Ground Pound, Grab (beats guard), Ultimate Rage Rush</li>
-        <li><b>Ninja</b>: Kunai, Shadow Step (teleport behind them), Ultimate Thousand Cuts</li>
+        <li><b>Ninja</b>: Kunai, Shadow Step (teleport behind them). Karate: 5-hit chop and kick chain, Ultimate Thousand Strikes. Katana: Ultimate Thousand Cuts</li>
         <li><b>Knight</b>: Shield Bash (breaks guard), Whirlwind (shrugs off light hits), Ultimate Judgment</li>
         <li><b>Guard just as a hit lands</b>: parry. <b>Dash through an attack</b>: dodge</li>
         <li><b>Getting juggled? Press Jump</b> to recover in the air</li>

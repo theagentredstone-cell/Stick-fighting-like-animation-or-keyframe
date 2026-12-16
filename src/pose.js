@@ -53,6 +53,10 @@ export const P = {
   blade: pose({ bodyY: 0.88, pitch: 0.1, twist: -0.3, torsoX: 0.06, headX: -0.06,
     aLx: -0.9, aLz: 0.35, eL: -1.9, aRx: -1.0, aRz: 0.35, eR: -0.9,
     lLx: -0.45, lLz: 0.14, kL: 0.45, lRx: 0.35, lRz: 0.14, kR: 0.4 }),
+  // karate: front hand out like a blade, rear hand at the chest, low stance
+  karate: pose({ bodyY: 0.84, pitch: 0.1, twist: -0.45, torsoX: 0.06, headX: -0.06,
+    aLx: -1.25, aLz: 0.3, eL: -0.9, aRx: -0.7, aRz: 0.3, eR: -2.1,
+    lLx: -0.55, lLz: 0.14, kL: 0.6, lRx: 0.45, lRz: 0.14, kR: 0.5 }),
   knight: pose({ bodyY: 0.88, pitch: 0.1, twist: -0.25, torsoX: 0.06, headX: -0.04,
     aLx: -1.2, aLz: -0.1, eL: -1.6, aRx: -0.7, aRz: 0.45, eR: -1.0,
     lLx: -0.4, lLz: 0.14, kL: 0.4, lRx: 0.35, lRz: 0.14, kR: 0.35 }),
