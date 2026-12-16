@@ -3,9 +3,9 @@
 
 const KEYMAP = {
   Space: 'jump', KeyJ: 'attack', KeyK: 'dash', ShiftLeft: 'dash', ShiftRight: 'dash',
-  KeyU: 's1', KeyI: 's2', KeyO: 'ult', Digit1: 's1', Digit2: 's2', Digit3: 'ult',
+  KeyU: 's1', KeyI: 's2', KeyO: 'ult', Digit1: 's1', Digit2: 's2', Digit3: 'ult', Tab: 'target', KeyT: 'target',
 };
-const NAMES = ['jump', 'attack', 'dash', 'guard', 's1', 's2', 'ult'];
+const NAMES = ['jump', 'attack', 'dash', 'guard', 's1', 's2', 'ult', 'target'];
 const zeros = (v) => Object.fromEntries(NAMES.map((n) => [n, v]));
 const STICK_R = 56; // px the thumb can travel from the stick center
 
@@ -33,7 +33,7 @@ export class Input {
   bind() {
     addEventListener('keydown', (e) => {
       if (e.target.closest && e.target.closest('.ui')) return;
-      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
       this.onDevice?.('keys');
       if (!e.repeat && KEYMAP[e.code]) this.press(KEYMAP[e.code]);
       this.keys.add(e.code);
@@ -184,6 +184,7 @@ export class Input {
       if (edge(3)) this.press('s1');
       if (edge(5)) this.press('s2');
       if (edge(7)) this.press('ult');
+      if (edge(11)) this.press('target');
       if (btn(0)) jumpHeld = true;
       if (btn(4) || btn(6)) guard = true;
       this.padPrev = p.buttons.map((b) => b.pressed);
@@ -193,7 +194,7 @@ export class Input {
     const out = {
       mx, my, jumpHeld, guard,
       jump: this.pressed.jump, attack: this.pressed.attack, dash: this.pressed.dash,
-      s1: this.pressed.s1, s2: this.pressed.s2, ult: this.pressed.ult,
+      s1: this.pressed.s1, s2: this.pressed.s2, ult: this.pressed.ult, target: this.pressed.target,
       camDX: this.camDX, camDY: this.camDY,
     };
     for (const n of NAMES) this.pressed[n] = false;

@@ -123,6 +123,7 @@ const rage = {
   },
   update(f, foe, game, s, dt) {
     if (s.phase === 'run') {
+      if (!foe) { s.phase = 'flurry'; s.ft = s.t; return false; }
       const r = rel(f, foe);
       f.yaw = Math.atan2(r.dx, r.dz);
       f.vel.set((r.dx / r.d) * 22, f.vel.y, (r.dz / r.d) * 22);
@@ -134,8 +135,8 @@ const rage = {
       f.vel.x = d.x * 1.6; f.vel.z = d.z * 1.6;
       if (s.t - s.ft >= s.n * 0.075 + 0.05) {
         s.n++;
-        const r = rel(f, foe);
-        if (r.d < 2.1 && Math.abs(r.dy) < 1.6) { f.yaw = Math.atan2(r.dx, r.dz); f.hitDirect(foe, game, 'rush'); }
+        const r = foe ? rel(f, foe) : null;
+        if (r && r.d < 2.1 && Math.abs(r.dy) < 1.6) { f.yaw = Math.atan2(r.dx, r.dz); f.hitDirect(foe, game, 'rush'); }
         else game.sfx('swing', 0.5);
         if (s.n >= 7) { s.phase = 'upper'; s.ut = s.t; }
       }
@@ -145,8 +146,8 @@ const rage = {
       f.vel.x = f.vel.z = 0;
       if (!s.hitDone && s.t - s.ut > 0.13) {
         s.hitDone = true;
-        const r = rel(f, foe);
-        if (r.d < 2.2 && Math.abs(r.dy) < 1.8) f.hitDirect(foe, game, 'rushEnd');
+        const r = foe ? rel(f, foe) : null;
+        if (r && r.d < 2.2 && Math.abs(r.dy) < 1.8) f.hitDirect(foe, game, 'rushEnd');
       }
       return s.t - s.ut > 0.5;
     }
@@ -720,11 +721,13 @@ export class Projectiles {
       const lim = w.half - 0.1;
       let stop = p.life <= 0 || pos.y < 0.05 || Math.abs(pos.x) > lim || Math.abs(pos.z) > lim;
       if (!stop) for (const b of w.boxes) if (pos.x > b.minX && pos.x < b.maxX && pos.z > b.minZ && pos.z < b.maxZ && pos.y < b.maxY) { stop = true; break; }
-      const t = p.target;
-      if (!stop && p.live && t && t.hittable()) {
-        if (t.hurtDist(pos.x, pos.y, pos.z) < m.r + 0.42) {
-          if (t.iframes > 0) { if (!p.dodged) { p.dodged = true; game.onDodge?.(t, p.owner); } }
-          else { game.onHit(p.owner, t, m, pos.x, pos.y, pos.z); stop = true; }
+      if (!stop && p.live) {
+        // hits the first opponent of the thrower it touches (several in waves)
+        const list = p.owner && p.owner.foesNear ? p.owner.foesNear() : [p.target];
+        for (const t of list) {
+          if (!t || !t.hittable() || t.hurtDist(pos.x, pos.y, pos.z) >= m.r + 0.42 * t.scale) continue;
+          if (t.iframes > 0) { if (!p.dodged) { p.dodged = true; game.onDodge?.(t, p.owner); } continue; }
+          game.onHit(p.owner, t, m, pos.x, pos.y, pos.z); stop = true; break;
         }
       }
       if (stop) { p.life = 0; p.m.visible = false; }

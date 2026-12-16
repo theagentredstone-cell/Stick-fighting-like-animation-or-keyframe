@@ -4,9 +4,9 @@
 const BTNS = [
   { id: 'bAtk', size: 94, font: 18 }, { id: 'bJump', size: 70, font: 15 }, { id: 'bDash', size: 70, font: 15 },
   { id: 'bGuard', size: 64, font: 14 }, { id: 'bS1', size: 58, font: 12 }, { id: 'bS2', size: 58, font: 12 },
-  { id: 'bUlt', size: 64, font: 12 },
+  { id: 'bUlt', size: 64, font: 12 }, { id: 'bTgt', size: 50, font: 11 },
 ];
-const NAMES = { bAtk: 'Hit', bJump: 'Jump', bDash: 'Dash', bGuard: 'Guard', bS1: 'Skill 1', bS2: 'Skill 2', bUlt: 'Ultimate', stick: 'Joystick' };
+const NAMES = { bAtk: 'Hit', bJump: 'Jump', bDash: 'Dash', bGuard: 'Guard', bS1: 'Skill 1', bS2: 'Skill 2', bUlt: 'Ultimate', bTgt: 'Target (waves)', stick: 'Joystick' };
 // [radius, degrees] around the Hit button; degrees go counterclockwise from "right"
 const ARC = {
   land: { bJump: [110, 180], bGuard: [110, 135], bDash: [110, 90], bS1: [195, 170], bS2: [195, 132], bUlt: [195, 95] },
@@ -37,12 +37,14 @@ export class Layout {
     const hx = 69 * sk, hy = 73 * sk;
     const out = { bAtk: { x: hx, y: hy, s: 94 * sk } };
     for (const b of BTNS) {
-      if (b.id === 'bAtk') continue;
+      if (b.id === 'bAtk' || b.id === 'bTgt') continue;
       const [r, deg] = ARC[o][b.id];
       const a = (deg * Math.PI) / 180;
       out[b.id] = { x: hx - r * k * Math.cos(a), y: hy + r * k * Math.sin(a), s: b.size * sk };
     }
     out.stick = { x: 86, y: 92, s: 116 };
+    // wave mode's lock-on switch: top right, left of the settings gear
+    out.bTgt = { x: 104, y: H - 32, s: 50 };
     return out;
   }
 

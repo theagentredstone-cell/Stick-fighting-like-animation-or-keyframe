@@ -175,6 +175,13 @@ export class Fighter {
     this.shadow.visible = a >= 0.3;
   }
 
+  // pooled wave enemies are hidden when not in use
+  setVisible(v) {
+    this.root.visible = v;
+    this.shadow.visible = v;
+    if (!v) { this.rope.visible = false; this.ropeTo = null; if (this.trail) this.trail.cut(); }
+  }
+
   // bigger or smaller fighters (wave enemies)
   setScale(k) {
     this.scale = k;
@@ -328,6 +335,7 @@ export class Fighter {
     if (this.state !== 'skill') this.invuln -= dt;
     this.cd[0] = Math.max(0, this.cd[0] - dt); this.cd[1] = Math.max(0, this.cd[1] - dt);
     this.hidden -= dt; this.buffT -= dt; this.ambushT -= dt;
+    if (this.shieldMax && this.shield < this.shieldMax && (this.shieldRegenT -= dt) <= 0) this.shield = Math.min(this.shieldMax, this.shield + this.shieldMax * 0.5 * dt);
     // Second Wind: heal slowly while guarding
     if (this.mods.regen && this.state === 'guard' && !this.ko) this.hp = Math.min(this.maxHp, this.hp + this.mods.regen * dt);
     // Riposte: strike back right after a parry
@@ -647,8 +655,9 @@ export class Fighter {
   strikeSphere(foe, game, name, reach, h, r) {
     const m = MOVES[name], d = this.dir;
     if (!foe || !foe.hittable()) return null;
-    const hx = this.pos.x + d.x * reach, hy = this.pos.y + h, hz = this.pos.z + d.z * reach;
-    if (foe.hurtDist(hx, hy, hz) >= (r ?? m.r) + 0.42) return null;
+    const k = this.scale;
+    const hx = this.pos.x + d.x * reach * k, hy = this.pos.y + h * k, hz = this.pos.z + d.z * reach * k;
+    if (foe.hurtDist(hx, hy, hz) >= (r ?? m.r) * Math.sqrt(k) + 0.42 * foe.scale) return null;
     if (foe.iframes > 0) { game.onDodge?.(foe, this); return 'dodge'; }
     return game.onHit(this, foe, m, hx, hy, hz);
   }
@@ -715,7 +724,7 @@ export class Fighter {
       const range = isDash ? 7 : 4.5;
       if (d < range && Math.abs(dy) < 3.2) {
         this.yaw = Math.atan2(dx, dz);
-        lunge = clamp((d - m.reach + 0.1) / (m.t[0] + m.t[1]), 0, m.lunge);
+        lunge = clamp((d - m.reach * this.scale + 0.1) / (m.t[0] + m.t[1]), 0, m.lunge);
         if (m.air && !m.slam) this.vel.y = clamp(dy * 4, -3, 6);
       }
     }
@@ -738,19 +747,25 @@ export class Fighter {
       this.vel.x = d.x * this.lunge; this.vel.z = d.z * this.lunge;
     } else this.friction(dt, this.grounded ? 14 : 3);
 
-    if (ph === 1 && !a.hit && foe && foe.hittable()) {
-      const hx = this.pos.x + d.x * m.reach, hy = this.pos.y + m.h, hz = this.pos.z + d.z * m.reach;
-      if (foe.hurtDist(hx, hy, hz) < m.r + 0.42) {
-        if (foe.iframes > 0) {
-          if (!a.dodged) { a.dodged = true; game.onDodge?.(foe, this); }
-        } else {
-          a.hit = true;
-          const res = game.onHit(this, foe, m, hx, hy, hz);
-          if (res === 'hit') {
-            if (m.bounce) this.vel.y = m.bounce;
-            if (m.launch || m.kb[0] >= 10) this.chaseT = T.chaseWindow;
-          } else if (res === 'parry') return;
+    if (ph === 1) {
+      // every opponent in reach can be hit once per swing (one foe in a duel, several in waves)
+      const k = this.scale;
+      const hx = this.pos.x + d.x * m.reach * k, hy = this.pos.y + m.h * k, hz = this.pos.z + d.z * m.reach * k;
+      const targets = this.foesNear ? this.foesNear() : (foe ? [foe] : []);
+      for (const t of targets) {
+        if (!t || !t.hittable() || (a.hits && a.hits.has(t))) continue;
+        if (t.hurtDist(hx, hy, hz) >= m.r * Math.sqrt(k) + 0.42 * t.scale) continue;
+        if (t.iframes > 0) {
+          if (!a.dodged) { a.dodged = true; game.onDodge?.(t, this); }
+          continue;
         }
+        (a.hits || (a.hits = new Set())).add(t);
+        a.hit = true;
+        const res = game.onHit(this, t, m, hx, hy, hz);
+        if (res === 'hit') {
+          if (m.bounce) this.vel.y = m.bounce;
+          if (m.launch || m.kb[0] >= 10) this.chaseT = T.chaseWindow;
+        } else if (res === 'parry') return;
       }
     }
     if (ph >= 1) {
@@ -774,6 +789,7 @@ export class Fighter {
   // light hits can't interrupt: Whirlwind, War Cry, and tree perks for heavy attacks and charges
   armored() {
     if (this.armor || this.buffT > 0) return true;
+    if (this.alwaysArmor && this.state !== 'launched' && this.state !== 'grabbed') return true;
     if (this.mods.heavyArmor && this.state === 'attack' && this.atk && this.atk.m && this.atk.m.launch) return true;
     if (this.mods.chargeArmor) {
       if (this.state === 'attack' && this.atk && this.atk.name === this.cls.moves.dash) return true;
@@ -790,7 +806,10 @@ export class Fighter {
     const facing = fx * -dx + fz * -dz > 0.15;
     if ((this.state === 'guard' || this.state === 'blockstun') && facing && !m.unblockable) {
       if (this.guardT < this.cls.parry + this.mods.parry) return 'parry';
-      if (!m.guardBreak) {
+      // wave Shield enemies: blocking wears the shield down until it breaks
+      const shieldHolds = !this.shieldMax || (this.shield -= dmg * 1.2) > 0;
+      if (!shieldHolds) { this.shield = 0; this.shieldRegenT = 3; }
+      if (!m.guardBreak && shieldHolds) {
         this.setState('blockstun');
         this.blockstun = m.launch ? 0.32 : 0.2;
         const push = m.launch ? 7 : 3.5;
@@ -801,9 +820,16 @@ export class Fighter {
       }
       this.brokeGuard = true;
     }
+    if (this.brokeGuard && this.shieldMax) {
+      // shield broken: knocked off balance for a moment
+      this.shield = 0; this.shieldRegenT = 3;
+      this.hp -= dmg; this.lastHitT = 0; this.comboHits++;
+      if (this.hp <= 0) { if (canKO) { this.hp = 0; this.ko = true; } else this.hp = 1; }
+      if (!this.ko) { this.stagger(dx, dz); this.hitstun = 1.0; return 'hit'; }
+    }
     // armor (Whirlwind): light hits hurt less and don't interrupt
     if (this.armored() && !m.launch && !m.grab) {
-      this.hp = Math.max(canKO ? 0 : 1, this.hp - dmg * 0.5);
+      this.hp = Math.max(canKO ? 0 : 1, this.hp - dmg * (this.armorDmg ?? 0.5));
       this.flash = 0.06;
       if (this.hp <= 0) { this.ko = true; this.setState('move'); this.takeHit({ ...m, launch: true, kb: [10, 9] }, dx, dz); }
       return 'hit';
@@ -905,7 +931,7 @@ export class Fighter {
     const gy = world.groundAt(this.pos.x, this.pos.z, 0.05, this.pos.y + 0.01);
     const s = clamp(1 - (this.pos.y - gy) / 8, 0.35, 1);
     this.shadow.position.set(this.pos.x, gy + 0.015, this.pos.z);
-    this.shadow.scale.setScalar(s);
+    this.shadow.scale.setScalar(s * this.scale);
     this.shadow.material.opacity = 0.42 * s;
   }
 
@@ -1055,7 +1081,10 @@ export class Fighter {
       t.rotation.z = t.userData.side * 0.25;
     }
     const f = this.flash > 0 ? 0.6 : 0;
-    if (f <= 0 && this.buffT > 0) { // War Cry: a warm pulse
+    if (f <= 0 && this.enraged) { // wave boss below half health: a red pulse
+      const g = 0.15 + 0.15 * (0.5 + 0.5 * Math.sin(this.time * 7));
+      this.mat.emissive.setRGB(g, 0, 0);
+    } else if (f <= 0 && this.buffT > 0) { // War Cry: a warm pulse
       const g = 0.1 + 0.1 * (0.5 + 0.5 * Math.sin(this.time * 9));
       this.mat.emissive.setRGB(g * 1.2, g * 0.8, 0);
     }

@@ -9,8 +9,10 @@ export const DIFFICULTY = {
 };
 
 export class AI {
-  constructor(me, foe) {
-    this.me = me; this.foe = foe;
+  // kind: 'duel' (the normal opponent) or 'ranged' (wave kunai throwers keep their distance).
+  // token: in waves only a couple of enemies may press in at once; the rest circle at mid range.
+  constructor(me, foe, kind = 'duel') {
+    this.me = me; this.foe = foe; this.kind = kind; this.token = true;
     this.D = DIFFICULTY.normal;
     this.reset();
   }
@@ -109,6 +111,27 @@ export class AI {
     if (me.grounded) this.chasing = false;
     if (me.state !== 'move' && me.state !== 'guard') return out;
 
+    // wave thrower: stay at range and throw kunai
+    if (this.kind === 'ranged') {
+      const want = 9;
+      if (d < 3 && me.grounded && me.dashCd <= 0 && Math.random() < dt * 4) { out.dash = true; out.mx = -ux; out.mz = -uz; }
+      else if (d < want - 2.5) { out.mx = -ux * 0.9; out.mz = -uz * 0.9; }
+      else if (d > want + 3) toward(0.9);
+      else { out.mx = -uz * this.side * 0.7; out.mz = ux * this.side * 0.7; if (Math.random() < dt * 0.5) this.side = -this.side; }
+      if (me.cd[0] <= 0 && d > 3.5 && d < 16 && Math.abs(dy) < 4 && Math.random() < dt * 2.5) out.s1 = true;
+      this.unstick(dt, out, me);
+      return out;
+    }
+    // waiting for a turn to attack (waves): circle at mid range, still guard and react
+    if (!this.token && this.restT <= 0) {
+      if (d < 3.4) { out.mx = -ux * 0.7; out.mz = -uz * 0.7; }
+      else if (d > 6.5) toward(0.8);
+      else { out.mx = -uz * this.side * 0.6 + ux * 0.1; out.mz = ux * this.side * 0.6 + uz * 0.1; if (Math.random() < dt * 0.4) this.side = -this.side; }
+      if (this.t < this.guardUntil) out.guard = true;
+      this.unstick(dt, out, me);
+      return out;
+    }
+
     // pick a plan every so often
     if (this.planT <= 0) {
       this.planT = D.think * (0.8 + Math.random() * 0.8);
@@ -159,12 +182,16 @@ export class AI {
     // anti-air: jump at a player who is hovering just above
     if (me.grounded && foe.grounded === false && dy > 0.8 && dy < 3 && d < 2.5 && Math.random() < D.aggro * dt * 3) out.jump = true;
 
-    // stuck against something: hop
-    const pushing = Math.hypot(out.mx, out.mz) > 0.5;
-    if (me.grounded && pushing && Math.hypot(me.vel.x, me.vel.z) < 1) this.stuckT += dt; else this.stuckT = 0;
-    if (this.stuckT > 0.3) { out.jump = true; this.stuckT = 0; }
+    this.unstick(dt, out, me);
 
     if (out.guard && !out.dash && !out.attack && !out.jump) { out.mx *= 0.5; out.mz *= 0.5; }
     return out;
+  }
+
+  // stuck against something: hop
+  unstick(dt, out, me) {
+    const pushing = Math.hypot(out.mx, out.mz) > 0.5;
+    if (me.grounded && pushing && Math.hypot(me.vel.x, me.vel.z) < 1) this.stuckT += dt; else this.stuckT = 0;
+    if (this.stuckT > 0.3) { out.jump = true; this.stuckT = 0; }
   }
 }

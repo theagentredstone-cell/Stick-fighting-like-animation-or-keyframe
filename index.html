@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Stick fighter prototype</title>
-<meta name="claude:search" content="A 3D stick figure fighting game prototype that runs in the browser with touch controls, keyboard or a game controller. Pick a Brawler, Ninja (karate or katana) or Knight class, each with its own fighting style, two skills and an ultimate, level each class up by winning rounds and spend points in its skill tree to unlock perks and new skills, then fight a red stick figure that fights back or a friend online with a room code. Combos, parries, chase moves, wall runs and a movable button layout in a graph-paper arena under a cinematic third-person camera. Similar to arena brawlers and class-based action games.">
+<meta name="claude:search" content="A 3D stick figure fighting game prototype that runs in the browser with touch controls, keyboard or a game controller. Pick a Brawler, Ninja (karate or katana) or Knight class, each with its own fighting style, two skills and an ultimate, level each class up by winning rounds and spend points in its skill tree to unlock perks and new skills, then fight a red stick figure that fights back, survive escalating waves of enemies with bosses and power-ups, or fight a friend online with a room code. Combos, parries, chase moves, wall runs and a movable button layout in a graph-paper arena under a cinematic third-person camera. Similar to arena brawlers and class-based action games.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -156,6 +156,34 @@ kbd{font:800 12px Nunito,sans-serif;border:1.5px solid currentColor;border-radiu
 #err{color:var(--red);font-weight:700}
 details{margin-top:14px}
 summary{font-weight:800;cursor:pointer;min-height:32px}
+/* wave mode */
+#waveHud{display:none;position:fixed;left:calc(12px + env(safe-area-inset-left));top:calc(42px + env(safe-area-inset-top));gap:10px;align-items:baseline;background:rgba(21,23,31,.82);color:#f6f2e8;padding:5px 14px;border-radius:999px;font:800 13px Nunito,sans-serif;pointer-events:none;white-space:nowrap}
+#waveHud strong{font:400 20px/1 'Permanent Marker',cursive;color:#f2b705}
+#waveHud em{font-style:normal;color:#f2b705}
+#waveHud span{opacity:.75}
+body.waves #waveHud{display:flex}
+body.waves #bars{display:flex;right:calc(140px + env(safe-area-inset-right))}
+body.waves .chip,body.waves #mode{display:none}
+body.waves .bar.f{display:none}
+body.waves.boss .bar.f{display:block}
+#bTgt{display:none;font-size:11px}
+body.waves #bTgt,body.editing #bTgt{display:grid}
+.arrow2{position:fixed;left:0;top:0;width:0;height:0;border-top:11px solid transparent;border-bottom:11px solid transparent;border-left:18px solid var(--red);filter:drop-shadow(2px 2px 0 #15171f);opacity:0;pointer-events:none;transition:opacity .2s}
+.arrow2.show{opacity:.8}
+.pickhead{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.pickhead .sm{min-height:40px;font-size:14px;padding:0 14px;border-radius:10px}
+.modes .primary{flex:1 1 150px}
+.primary.alt{background:var(--red)}
+.picks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:10px;margin:10px 0}
+.pickBtn{display:grid;gap:4px;align-content:start;text-align:left;min-height:96px;padding:12px 14px;border:2px solid var(--line);border-radius:14px;background:transparent;box-shadow:0 4px 0 var(--line)}
+.pickBtn strong{font:400 22px/1.1 'Permanent Marker',cursive;color:var(--blue)}
+.pickBtn span{font-size:15px;line-height:1.35}
+.pickBtn small{font-weight:800;color:var(--soft)}
+.pickBtn:active{transform:translateY(3px);box-shadow:0 1px 0 var(--line)}
+.ovstats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr));gap:10px;margin:12px 0}
+.ovstats div{border:2px solid var(--line);border-radius:12px;padding:10px 12px}
+.ovstats b{display:block;font:400 34px/1.1 'Permanent Marker',cursive;color:var(--blue)}
+.ovstats span{font-size:14px;color:var(--soft);font-weight:700}
 /* levels, XP, skills screen */
 #xpToast{position:fixed;left:50%;top:calc(84px + env(safe-area-inset-top));transform:translateX(-50%);background:#f2b705;color:#15171f;border:2px solid #15171f;font:800 14px Nunito,sans-serif;padding:6px 14px;border-radius:999px;opacity:0;pointer-events:none;white-space:nowrap;transition:opacity .25s}
 #xpToast.show{opacity:1}
@@ -195,7 +223,7 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
 <body>
 <canvas id="game"></canvas>
 
-<div class="chip">Prototype 5 · training<span id="fps"></span></div>
+<div class="chip">Prototype 6 · training<span id="fps"></span></div>
 <div id="bars">
   <div class="bar p"><div class="lbl"><span id="nameP">You</span><small id="winsP"></small></div><i><em id="hpPt"></em><b id="hpP"></b></i></div>
   <div class="bar f"><div class="lbl"><span id="nameF">Red</span><small id="winsF"></small></div><i><em id="hpFt"></em><b id="hpF"></b></i></div>
@@ -203,6 +231,7 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
 <div id="mode"></div>
 <div id="hint">Dash or Jump to chase!</div>
 <div id="xpToast"></div>
+<div id="waveHud"><b id="wvN">Wave 1</b><span id="wvLeft"></span><strong id="wvScore">0</strong><em id="wvMul"></em></div>
 <button id="gear" class="ui" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>
 <div id="combo"><b id="hits">0</b><span>hits</span><small id="dmg"></small></div>
 <div id="callout"></div>
@@ -217,6 +246,7 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
   <button class="tb sk" data-btn="s1" id="bS1" tabindex="-1"><span class="lbl">Skill 1</span><i class="cd"></i></button>
   <button class="tb sk" data-btn="s2" id="bS2" tabindex="-1"><span class="lbl">Skill 2</span><i class="cd"></i></button>
   <button class="tb sk" data-btn="ult" id="bUlt" tabindex="-1"><span class="lbl">Ult</span><i class="cd"></i></button>
+  <button class="tb" data-btn="target" id="bTgt" tabindex="-1" aria-label="Switch target">Target</button>
 </div>
 <div id="skillbar" aria-hidden="true">
   <div class="sk"><kbd>U</kbd><span class="lbl">Skill 1</span><i class="cd"></i></div>
@@ -232,9 +262,9 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
 <div id="start" class="overlay ui">
   <div class="card">
     <h1>Stick <em>fighter</em></h1>
-    <p>Prototype 5: skill trees. Pick a class; each has its own fighting style, two skills and an Ultimate. Win rounds to level your class up, then spend points in <b>Skills</b> on perks and new skills. Fight Red or a friend online. Turn your phone sideways for the best view.</p>
+    <p>Prototype 6: waves. Pick a class; each has its own fighting style, two skills and an Ultimate. Fight Red one on one, survive <b>Waves</b> of enemies with a boss every 5 waves and a power-up after each, or play a friend online. Everything you play earns XP for your class; spend points in <b>Skills</b> on perks and new skills. Turn your phone sideways for the best view.</p>
     <p id="startMsg" class="err" hidden></p>
-    <h2>Pick your class</h2>
+    <h2 class="pickhead">Pick your class <button id="skillsBtn" class="ghost sm">Skills</button></h2>
     <div id="classes" class="classes"></div>
     <div class="cols">
       <div>
@@ -244,6 +274,7 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
           <li><b>Hit</b>, <b>Jump</b>, <b>Dash</b>, <b>Guard</b> (hold) buttons</li>
           <li>Two skill buttons and an Ultimate, labeled for your class</li>
           <li>Drag on the right side: nudge the camera</li>
+          <li>Waves: <b>Target</b> (top right) switches who you're locked on to</li>
           <li>Move or resize any button: Settings, Edit button layout</li>
         </ul>
       </div>
@@ -253,7 +284,7 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
           <li><kbd>WASD</kbd> move · <kbd>Space</kbd> jump</li>
           <li><kbd>J</kbd> or click: hit · <kbd>K</kbd>/<kbd>Shift</kbd> dash · <kbd>L</kbd> guard</li>
           <li><kbd>U</kbd> <kbd>I</kbd> skills · <kbd>O</kbd> Ultimate (or <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd>)</li>
-          <li><kbd>Q</kbd><kbd>E</kbd> or right-drag: camera</li>
+          <li><kbd>Q</kbd><kbd>E</kbd> or right-drag: camera · <kbd>Tab</kbd> switch target (waves)</li>
           <li>Controller: <kbd>A</kbd> jump, <kbd>X</kbd> hit, <kbd>B</kbd> dash, <kbd>LB</kbd> guard, <kbd>Y</kbd> <kbd>RB</kbd> skills, <kbd>RT</kbd> Ultimate</li>
         </ul>
       </div>
@@ -268,11 +299,12 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
       <li><b>Knight</b>: Shield Bash (breaks guard), Whirlwind (shrugs off light hits), Ultimate Judgment</li>
       <li><b>Guard just as a hit lands</b>: parry. <b>Dash through an attack</b>: dodge</li>
       <li><b>Skills</b>: rounds against Red and online rounds give XP. Each level is a point for your class's tree: perks, upgrades and two new skills per class (Shoulder Charge, Suplex, Smoke Bomb, Grappling Hook, War Cry, Lance Charge)</li>
+      <li><b>Waves</b>: grunts come in groups, brutes shrug off light hits, shield enemies block from the front (break the shield or hit them from behind), throwers keep their distance. A boss every 5 waves. Pick a power-up after each wave</li>
       <li><b>Getting juggled? Press Jump</b> to recover in the air</li>
       <li><b>Jump at a wall while holding toward it</b>: run up it, then wall jump</li>
     </ul>
     <p id="err" hidden></p>
-    <div class="row sticky"><button id="go" class="primary" disabled>Loading…</button><button id="online" class="ghost">Play online</button><button id="skillsBtn" class="ghost">Skills</button></div>
+    <div class="row sticky modes"><button id="go" class="primary" disabled>Loading…</button><button id="wavesBtn" class="primary alt">Waves</button><button id="online" class="ghost">Play online</button></div>
   </div>
 </div>
 
@@ -309,11 +341,12 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
         <li><b>Knight</b>: Shield Bash (breaks guard), Whirlwind (shrugs off light hits), Ultimate Judgment</li>
         <li><b>Guard just as a hit lands</b>: parry. <b>Dash through an attack</b>: dodge</li>
         <li><b>Skills</b>: rounds against Red and online rounds give XP. Each level is a point for your class's tree: perks, upgrades and two new skills per class (Shoulder Charge, Suplex, Smoke Bomb, Grappling Hook, War Cry, Lance Charge)</li>
+      <li><b>Waves</b>: grunts come in groups, brutes shrug off light hits, shield enemies block from the front (break the shield or hit them from behind), throwers keep their distance. A boss every 5 waves. Pick a power-up after each wave</li>
       <li><b>Getting juggled? Press Jump</b> to recover in the air</li>
         <li><b>Jump at a wall while holding toward it</b>: run up it, then wall jump</li>
       </ul>
     </details>
-    <div class="row sticky"><button id="resume" class="primary">Resume</button><button id="reset" class="ghost">Restart</button><button id="leave" class="ghost" hidden>Leave match</button></div>
+    <div class="row sticky"><button id="resume" class="primary">Resume</button><button id="reset" class="ghost">Restart</button><button id="leave" class="ghost" hidden>Leave match</button><button id="quitRun" class="ghost" hidden>Quit run</button></div>
   </div>
 </div>
 
@@ -327,6 +360,24 @@ summary{font-weight:800;cursor:pointer;min-height:32px}
     <p class="note">Ultimate: <b id="skUlt"></b>. Earn XP by finishing rounds against Red (more on Hard and for wins), online rounds and waves. Each level gives 1 point; later skills in a branch need points in the earlier ones.</p>
     <div id="tree" class="tree"></div>
     <div class="sticky skfoot"><div id="nodeInfo" class="nodeInfo"></div><div class="row"><button id="skAdd" class="primary" hidden>Add point</button><button id="skDel" class="ghost" hidden>Remove</button><button id="skDone" class="primary">Done</button></div></div>
+  </div>
+</div>
+
+<div id="pick" class="overlay ui" hidden>
+  <div class="card">
+    <h1 id="pickTitle">Wave clear!</h1>
+    <p>Pick a power-up. It lasts for the rest of this run.</p>
+    <div id="pickList" class="picks"></div>
+    <p id="pickStats" class="note"></p>
+  </div>
+</div>
+
+<div id="over" class="overlay ui" hidden>
+  <div class="card">
+    <h1>Run <em>over</em></h1>
+    <div class="ovstats"><div><b id="ovWave">1</b><span>wave reached</span></div><div><b id="ovScore">0</b><span>score</span></div><div><b id="ovXp">+0</b><span id="ovXpCls">XP</span></div></div>
+    <p id="ovBest" class="note"></p>
+    <div class="row sticky"><button id="ovAgain" class="primary">Try again</button><button id="ovMenu" class="ghost">Main menu</button></div>
   </div>
 </div>
 

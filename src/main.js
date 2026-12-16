@@ -12,6 +12,7 @@ import { Net, SnapBuffer, cleanCode, friendly, onlineBlockedHere, GITHUB_URL } f
 import { Progress } from './progress.js';
 import { computeBuild, randomBuild, sanitize, MAX_LEVEL } from './tree.js';
 import { SkillsUI } from './skillsui.js';
+import { Waves } from './waves.js';
 
 const $ = (id) => document.getElementById(id);
 const BLUE = 0x2f5bd8, RED = 0xd23a2f, INK = 0x15171f;
@@ -54,7 +55,7 @@ const online = { on: false, host: false, practice: true, fair: false, seq: 0, se
 const snaps = new SnapBuffer();
 const isOnline = () => online.on;
 // can fighters lose the round right now?
-const fighting = () => (online.on ? !online.practice : settings.opp === 'fight');
+const fighting = () => (waves && waves.on) || (online.on ? !online.practice : settings.opp === 'fight');
 
 // ---------- renderer / scene ----------
 const canvas = $('game');
@@ -86,6 +87,48 @@ const layout = new Layout();
 input.stickZone = (x, y) => layout.inStickZone(x, y);
 input.onStickRest = () => layout.restStick();
 let foeOnline = { c: 'brawler', w: null }; // my friend's class and weapon
+
+// ---------- wave mode ----------
+const waves = new Waves({
+  scene, world, fx, sfx, player,
+  callout: (t, c, big) => callout(t, c, big),
+  mult: () => comboMult(),
+  onClear: (n) => showPick(n),
+  onOver: () => showOver(),
+});
+let target = null, manualTargetT = 0;
+// the camera's stand-in opponent when no enemy is around: far away, so the camera roams free
+const camFree = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), state: 'move', grounded: true, chest(v) { return v.copy(this.pos); } };
+const comboMult = () => (combo.t > 0 ? 1 + Math.min(2, combo.hits * 0.1) : 1);
+const distTo = (f) => Math.hypot(f.pos.x - player.pos.x, f.pos.z - player.pos.z);
+// keep a sensible lock-on target: the current one unless it's gone or far, else the nearest (favoring what's on screen)
+function retarget(dt) {
+  manualTargetT -= dt;
+  const alive = waves.alive();
+  if (!alive.length) { target = null; return; }
+  if (target && alive.includes(target)) {
+    if (manualTargetT > 0) return;
+    const dT = distTo(target);
+    const near = alive.reduce((a, f) => (distTo(f) < distTo(a) ? f : a));
+    if (dT < 14 && !(distTo(near) < 3 && dT > 7)) return;
+  }
+  const fx_ = Math.sin(cam.yaw), fz_ = Math.cos(cam.yaw);
+  let best = null, bs = Infinity;
+  for (const f of alive) {
+    const d = distTo(f) || 0.01;
+    const front = ((f.pos.x - player.pos.x) * fx_ + (f.pos.z - player.pos.z) * fz_) / d;
+    const sc = d * (front > 0.3 ? 1 : 1.6);
+    if (sc < bs) { bs = sc; best = f; }
+  }
+  target = best;
+}
+function cycleTarget() {
+  const alive = waves.alive().sort((a, b) => distTo(a) - distTo(b));
+  if (!alive.length) return;
+  target = alive[(alive.indexOf(target) + 1) % alive.length];
+  manualTargetT = 3;
+  sfx.play('climb');
+}
 
 // host is blue, guest is red, on both screens
 function setColors(guest) {
@@ -173,7 +216,9 @@ function drawMode() {
   drawNames();
   document.body.classList.toggle('online', online.on);
   document.body.classList.toggle('fight', fighting() || online.on);
-  $('soloSet').hidden = online.on;
+  $('soloSet').hidden = online.on || waves.on;
+  document.body.classList.toggle('waves', waves.on);
+  $('quitRun').hidden = !waves.on;
   $('onlineSet').hidden = !online.on;
   $('leave').hidden = !online.on;
   $('reset').hidden = online.on;
@@ -261,7 +306,7 @@ function fxHit(target, m, x, y, z, dx, dz, mine) {
   fx.ring(x, y, z, m.launch ? 1.6 : 1);
   fx.splash(x, y, z, dx, dz, INK, m.launch ? 12 : 5, m.launch ? 1.3 : 0.9);
   sfx.play('hit', m.launch ? 1 : 0.55);
-  if (m.launch && !target.ko) {
+  if (m.launch && !target.ko && (!waves.on || mine)) {
     slow(m.slam ? 0.12 : 0.28, 0.25);
     cam.fovKick = -6;
     const side = Math.random() < 0.5 ? -1 : 1;
@@ -355,6 +400,11 @@ const game = {
     if (res === 'block') { att.gainUlt(dmg * 0.3); fxBlock(x, y, z); return res; }
     att.gainUlt(dmg);
     if (att === player) { countCombo(dmg); roundStats.dmg += dmg; }
+    if (waves.on && att === player) {
+      waves.addHit(dmg);
+      const ls = waves.run.mods.leech;
+      if (ls) player.hp = Math.min(player.maxHp, player.hp + dmg * ls);
+    }
     fxHit(target, m, x, y, z, dx, dz, att === player);
     if (target.brokeGuard) callout('Guard break!', colorOf(att));
     if (target.ko) knockout(target);
@@ -476,6 +526,15 @@ function slow(t, scale) {
 }
 
 function knockout(f) {
+  if (waves.on) {
+    if (waves.ko(f)) { // the run is over
+      slow(0.9, 0.2); game.hitstop = 0.15; cam.addTrauma(0.7);
+      cam.cinematic({ dur: 2.2, yaw: 1.2, pitch: 0.1, dist: 2.5, focus: player });
+      sfx.play('ko');
+      callout('K.O.!', '#d23a2f', true);
+    } else if (f !== player) sfx.play('thud', 1);
+    return;
+  }
   if (round.over) return;
   round.over = true; round.t = 3.2;
   if (f === foe) round.winsP++; else round.winsF++;
@@ -688,12 +747,110 @@ function closeMenu() {
 goBtn.addEventListener('click', () => {
   sfx.unlock();
   startEl.hidden = true;
+  stopWaves();
   game.paused = false; input.enabled = true;
   startRound();
+});
+$('wavesBtn').addEventListener('click', () => { sfx.unlock(); startEl.hidden = true; startWaves(); });
+
+// ---------- wave mode: start, power-up picks, game over ----------
+const pickEl = $('pick'), overEl = $('over');
+function applyRunBuild() {
+  const b = myBuild(), r = waves.run.mods, m = { ...b.mods };
+  m.dmg += r.dmg; m.hp += r.hp; m.def = Math.min(0.5, m.def + r.def); m.spd += r.spd;
+  m.cdr = Math.min(0.6, m.cdr + r.cdr); m.ult += r.ult; m.airDash += r.airDash;
+  player.setClass(myLoadout(), { ...b, mods: m });
+  labelSkills();
+}
+function startWaves() {
+  foe.setVisible(false);
+  ai.reset();
+  shots.clear(); fx.clearMarks();
+  round.over = false;
+  waves.start();
+  player.foesNear = () => waves.alive();
+  player.maxHp = 0;
+  applyRunBuild();
+  player.reset(0, 0, Math.PI);
+  target = null;
+  cam.snap(player, camFree);
+  roundStats.dmg = 0;
+  combo.hits = 0; combo.t = 0; comboEl.classList.remove('show');
+  bars.p.last = bars.f.last = -1;
+  pickEl.hidden = true; overEl.hidden = true;
+  game.paused = false; game.slowT = 0; input.enabled = true;
+  drawMode();
+}
+function stopWaves() {
+  if (!waves.on) return;
+  waves.stop();
+  player.foesNear = null;
+  target = null;
+  foe.setVisible(true);
+  pickEl.hidden = true; overEl.hidden = true;
+  drawMode();
+}
+function showPick(n) {
+  game.paused = true; input.enabled = false; input.releaseAll();
+  $('pickTitle').textContent = `Wave ${n} clear!`;
+  $('pickList').innerHTML = waves.choices().map((p) =>
+    `<button class="pickBtn" data-pick="${p.id}"><strong>${p.name}</strong><span>${p.desc}</span>${waves.run.picks[p.id] ? `<small>Have ×${waves.run.picks[p.id]}</small>` : ''}</button>`).join('');
+  $('pickStats').textContent = `Score ${waves.run.score.toLocaleString()} · ${waves.run.kills} knocked out · health ${Math.round(player.hp)}/${player.maxHp}`;
+  pickEl.hidden = false;
+}
+pickEl.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-pick]');
+  if (!b || !waves.on || waves.state !== 'pick') return;
+  waves.pick(b.dataset.pick);
+  const heal = waves.run.mods.heal; waves.run.mods.heal = 0;
+  applyRunBuild();
+  if (heal) player.hp = Math.min(player.maxHp, player.hp + player.maxHp * heal);
+  pickEl.hidden = true;
+  game.paused = false; input.enabled = true;
+  waves.next();
+});
+// end of a run: hand out XP, keep a high score per class
+function finishRun() {
+  const r = waves.run, cls = settings.cls;
+  const xp = r.xp;
+  r.xp = 0;
+  const best = progress.entry(cls).best || 0;
+  const isBest = progress.setBest(cls, r.score);
+  if (xp > 0) grantXP(xp, `${waves.wave - (waves.state === 'over' || waves.state === 'done' ? 1 : 0)} waves`);
+  return { xp, best: Math.max(best, r.score), isBest };
+}
+function showOver() {
+  game.paused = true; input.enabled = false; input.releaseAll();
+  const r = waves.run, res = finishRun();
+  $('ovWave').textContent = waves.wave;
+  $('ovScore').textContent = r.score.toLocaleString();
+  $('ovXp').textContent = `+${res.xp}`;
+  $('ovXpCls').textContent = `XP for ${myLoadout().name}`;
+  $('ovBest').textContent = res.isBest && r.score > 0 ? 'New best score for this class!' : `Best: ${res.best.toLocaleString()}`;
+  overEl.hidden = false;
+}
+$('ovAgain').addEventListener('click', () => { overEl.hidden = true; startWaves(); });
+$('ovMenu').addEventListener('click', () => {
+  overEl.hidden = true;
+  stopWaves();
+  player.reset(0, 7, Math.PI);
+  startEl.hidden = false;
+});
+$('quitRun').addEventListener('click', () => {
+  menuEl.hidden = true;
+  if (waves.on) {
+    waves.run.xp += Math.round(waves.run.dmg * 0.2);
+    finishRun();
+  }
+  stopWaves();
+  game.paused = true; input.enabled = false;
+  startRound();
+  startEl.hidden = false;
 });
 $('gear').addEventListener('click', () => { sfx.unlock(); openMenu(); });
 $('resume').addEventListener('click', closeMenu);
 $('reset').addEventListener('click', () => {
+  if (waves.on) { menuEl.hidden = true; startWaves(); return; }
   round.winsP = round.winsF = 0; round.n = 1; drawWins();
   lastOpp = settings.opp; lastDiff = settings.diff;
   menuEl.hidden = true; game.paused = false; input.enabled = true;
@@ -932,23 +1089,47 @@ applySettings();
 resetPositions();
 drawWins();
 goBtn.disabled = false;
-goBtn.textContent = 'Start';
+goBtn.textContent = 'Versus AI';
 
-// ---------- off-screen pointer to the opponent ----------
-const arrowEl = $('arrow');
+// ---------- off-screen pointers to opponents (the nearest few in waves) ----------
+const arrows = [$('arrow')];
+for (let i = 0; i < 2; i++) { const a = arrows[0].cloneNode(); a.removeAttribute('id'); a.classList.add('arrow2'); document.body.appendChild(a); arrows.push(a); }
 const pv = new THREE.Vector3();
-function updateArrow() {
-  foe.chest(pv).project(camera);
+function pointAt(el, f) {
+  f.chest(pv).project(camera);
   const behind = pv.z > 1;
   let x = pv.x, y = pv.y;
   if (behind) { x = -x; y = -y; }
   const off = behind || Math.abs(x) > 0.95 || Math.abs(y) > 0.95;
-  arrowEl.classList.toggle('show', off);
+  el.classList.toggle('show', off);
   if (!off) return;
   const a = Math.atan2(y, x);
   const W = innerWidth / 2, H = innerHeight / 2;
   const k = Math.min((W - 46) / Math.abs(Math.cos(a) || 1e-6), (H - 46) / Math.abs(Math.sin(a) || 1e-6));
-  arrowEl.style.transform = `translate(${W + Math.cos(a) * k}px, ${H - Math.sin(a) * k}px) translate(-50%,-50%) rotate(${-a}rad)`;
+  el.style.transform = `translate(${W + Math.cos(a) * k}px, ${H - Math.sin(a) * k}px) translate(-50%,-50%) rotate(${-a}rad)`;
+}
+function updateArrow() {
+  const list = waves.on ? waves.alive().sort((a, b) => distTo(a) - distTo(b)).slice(0, 3) : [foe];
+  arrows.forEach((el, i) => { if (list[i]) pointAt(el, list[i]); else el.classList.remove('show'); });
+}
+// a little marker over the locked-on enemy in waves
+const marker = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.34, 3), new THREE.MeshBasicMaterial({ color: 0xf2b705 }));
+marker.rotation.x = Math.PI;
+marker.visible = false;
+scene.add(marker);
+// wave HUD
+const wv = { n: $('wvN'), left: $('wvLeft'), score: $('wvScore'), mul: $('wvMul'), last: '' };
+function drawWaveHud() {
+  const r = waves.run, m = comboMult();
+  const key = `${waves.wave}|${waves.left()}|${r.score}|${m.toFixed(1)}|${waves.boss ? 1 : 0}`;
+  if (key === wv.last) return;
+  wv.last = key;
+  wv.n.textContent = `Wave ${waves.wave}`;
+  wv.left.textContent = `${waves.left()} left`;
+  wv.score.textContent = r.score.toLocaleString();
+  wv.mul.textContent = m > 1.001 ? `×${m.toFixed(1)}` : '';
+  document.body.classList.toggle('boss', !!waves.boss);
+  if (waves.boss) foeName.textContent = 'Boss';
 }
 
 // ---------- loop ----------
@@ -993,7 +1174,24 @@ function frame(now) {
       net.sendSnap(player.snapshot(++online.seq));
     }
     if (net && performance.now() - net.lastRecv > 6000) endOnline('Your friend disconnected.');
+  } else if (waves.on) {
+    retarget(rdt);
+    if (inp.target) cycleTarget();
+    if (sdt > 0) {
+      waves.tick(sdt);
+      const list = waves.activeSlots().map((s) => s.f);
+      fx.budget = Math.max(0.4, 1 - 0.12 * Math.max(0, list.length - 1));
+      const n = Math.ceil(sdt / (1 / 60));
+      const h = sdt / n;
+      for (let i = 0; i < n; i++) {
+        player.update(h, world, target, game);
+        for (const f of list) f.update(h, world, player, game);
+        for (const f of list) separate(player, f, false);
+        for (let a = 0; a < list.length; a++) for (let b = a + 1; b < list.length; b++) separate(list[a], list[b], false);
+      }
+    }
   } else if (sdt > 0) {
+    fx.budget = 1;
     foe.feed(foeCtrl(sdt));
     const n = Math.ceil(sdt / (1 / 60));
     const h = sdt / n;
@@ -1004,10 +1202,11 @@ function frame(now) {
     }
   }
   if (sdt > 0) {
-    if (combo.t > 0 && foe.state !== 'launched' && foe.state !== 'hitstun') combo.t -= sdt;
+    const busy = waves.on ? waves.alive().some((f) => f.state === 'launched' || f.state === 'hitstun') : foe.state === 'launched' || foe.state === 'hitstun';
+    if (combo.t > 0 && !busy) combo.t -= sdt;
     if (combo.t <= 0 && comboEl.classList.contains('show')) comboEl.classList.remove('show');
     // training dummy heals between combos
-    if (!online.on && !fighting() && foe.state === 'move' && combo.t <= 0) foe.hp = foe.maxHp;
+    if (!online.on && !waves.on && !fighting() && foe.state === 'move' && combo.t <= 0) foe.hp = foe.maxHp;
   }
   if (round.over && !game.paused) {
     round.t -= rdt;
@@ -1025,7 +1224,8 @@ function frame(now) {
   if (xpToastT > 0 && (xpToastT -= rdt) <= 0) xpToastEl.classList.remove('show');
 
   // glow Jump and Dash while a chase is possible
-  const c = !game.paused && player.canChase(foe);
+  const opp = waves.on ? target : foe;
+  const c = !game.paused && !!opp && player.canChase(opp);
   if (c !== cue) {
     cue = c;
     bJump.classList.toggle('cue', c); bDash.classList.toggle('cue', c);
@@ -1034,11 +1234,20 @@ function frame(now) {
 
   shots.update(sdt, game);
   player.trail.update(rdt); foe.trail.update(rdt);
+  if (waves.on) for (const s of waves.activeSlots()) s.f.trail.update(rdt);
   drawSkills();
   drawBar(bars.p, player);
-  drawBar(bars.f, foe);
+  drawBar(bars.f, waves.on ? waves.boss || foe : foe);
   fx.update(sdt > 0 ? sdt : online.on ? rdt : 0, rdt, camera);
-  cam.update(game.paused ? 0 : rdt, player, foe, game.paused ? { camDX: 0, camDY: 0 } : inp);
+  let camFoe = foe;
+  if (waves.on) {
+    drawWaveHud();
+    if (target) camFoe = target;
+    else { camFree.pos.set(player.pos.x + Math.sin(cam.yaw) * 40, player.pos.y, player.pos.z + Math.cos(cam.yaw) * 40); camFoe = camFree; }
+    marker.visible = !!target;
+    if (target) marker.position.set(target.pos.x, target.pos.y + 2.45 * target.scale + Math.sin(now / 160) * 0.08, target.pos.z);
+  } else marker.visible = false;
+  cam.update(game.paused ? 0 : rdt, player, camFoe, game.paused ? { camDX: 0, camDY: 0 } : inp);
   updateArrow();
   renderer.render(scene, camera);
 
@@ -1046,4 +1255,4 @@ function frame(now) {
   if (fpsAcc > 0.5) { fpsEl.textContent = `${Math.round(fpsN / fpsAcc)} fps`; fpsAcc = 0; fpsN = 0; }
 }
 requestAnimationFrame(frame);
-window.__sf = { player, foe, dummy: foe, cam, game, input, ai, round, settings, online, layout, shots, CLASSES, pickWeapon, pickClass, progress, skillsUI, applyMine, resetPositions, startRound, get net() { return net; } };
+window.__sf = { MOVES, player, foe, dummy: foe, cam, game, input, ai, round, settings, online, layout, shots, CLASSES, pickWeapon, pickClass, progress, skillsUI, applyMine, resetPositions, startRound, waves, startWaves, stopWaves, cycleTarget, get target() { return target; }, get net() { return net; } };
