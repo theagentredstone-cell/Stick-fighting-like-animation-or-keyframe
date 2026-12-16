@@ -285,6 +285,75 @@ const cuts = {
   aiWhen: (f, foe, d) => d < 11,
 };
 
+// Unarmed version for the karate Ninja: blink in, a quick flurry of punches and kicks, then a
+// launching flying kick. Short on purpose (about 1.5 s with the slow motion).
+const SP = {
+  pL: pose({ bodyY: 0.86, pitch: 0.2, twist: -0.6, aLx: -1.6, aLz: 0.55, eL: -0.05, aRx: -0.9, aRz: 0.4, eR: -2.1, ...LEGS }),
+  pR: pose({ bodyY: 0.86, pitch: 0.2, twist: 0.7, aLx: -0.9, aLz: 0.4, eL: -2.1, aRx: -1.6, aRz: 0.6, eR: -0.05, ...LEGS }),
+  kF: pose({ bodyY: 0.94, pitch: -0.25, aLx: -1.0, aLz: 0.45, eL: -1.8, aRx: -0.4, aRz: 0.55, eR: -1.5,
+    lLx: 0.15, lLz: 0.1, kL: 0.3, lRx: -1.5, lRz: 0.05, kR: 0.05 }),
+  kH: pose({ bodyY: 0.94, pitch: -0.2, roll: 0.3, aLx: -0.5, aLz: 0.9, eL: -1.2, aRx: -0.9, aRz: 0.4, eR: -1.9,
+    lLx: -1.2, lLz: 0.9, kL: 0.3, lRx: 0.2, lRz: 0.1, kR: 0.4 }),
+  finWind: pose({ ...CROUCH, bodyY: 0.7, pitch: 0.3, aLx: -1.1, aLz: 0.4, eL: -1.8, aRx: -0.6, aRz: 0.4, eR: -2.0 }),
+  fin: pose({ bodyY: 1.15, roll: -0.45, spin: Math.PI / 2, headX: 0.1, aLx: -0.3, aLz: 1.1, eL: -0.9, aRx: 0.5, aRz: 0.8, eR: -0.6,
+    lLx: -1.4, lLz: 0.15, kL: 2.0, lRx: -0.1, lRz: 1.5, kR: 0.02 }),
+};
+const SEQ = ['pL', 'pR', 'kF', 'pL', 'kH', 'pR', 'kF', 'kH'];
+
+const strikes = {
+  id: 'strikes', name: 'Thousand Strikes', label: 'Strikes', ult: true,
+  start(f, foe, game, s) {
+    const r = foe ? rel(f, foe) : null;
+    s.ok = r && Math.hypot(r.d, r.dy) < 14 && foe.hittable();
+    s.n = 0; s.phase = s.ok ? 'in' : 'done';
+    f.invuln = 3; s.grav = 0;
+    game.onUlt(f, this);
+    if (!s.ok) return;
+    // blink in front of them
+    const from = f.pos.clone();
+    const l = Math.max(0.001, r.d);
+    f.pos.set(foe.pos.x - (r.dx / l) * 1.1, foe.pos.y, foe.pos.z - (r.dz / l) * 1.1);
+    f.world.resolveXZ(f.pos, f.r, f.h);
+    f.yaw = Math.atan2(foe.pos.x - f.pos.x, foe.pos.z - f.pos.z);
+    f.vel.set(0, 0, 0);
+    f.grounded = f.pos.y < 0.05;
+    game.blink(f, from);
+    s.next = 0.08;
+  },
+  update(f, foe, game, s) {
+    if (s.phase === 'done') return s.t > 0.2;
+    // stay glued to them, even if they get knocked up a little
+    const r = rel(f, foe);
+    if (r.d > 1.3 || Math.abs(r.dy) > 0.3) {
+      const l = Math.max(0.001, r.d);
+      f.pos.set(foe.pos.x - (r.dx / l) * 1.1, foe.pos.y, foe.pos.z - (r.dz / l) * 1.1);
+      f.world.resolveXZ(f.pos, f.r, f.h);
+    }
+    f.yaw = Math.atan2(foe.pos.x - f.pos.x, foe.pos.z - f.pos.z);
+    f.vel.set(0, 0, 0);
+    if (s.phase === 'in' && s.t >= s.next) {
+      f.hitDirect(foe, game, 'strike');
+      s.n++; s.next = s.t + 0.06;
+      if (s.n >= SEQ.length) { s.phase = 'wind'; s.ft = s.t; }
+      return false;
+    }
+    if (s.phase === 'wind' && s.t - s.ft > 0.12) {
+      s.phase = 'fin';
+      f.hitDirect(foe, game, 'strikeEnd');
+    }
+    if (s.phase === 'fin') { s.grav = 1; return s.t - s.ft > 0.42; }
+    return s.t > 2;
+  },
+  end(f) { f.invuln = 0; },
+  pose(f, s) {
+    if (s.phase === 'in') return { p: SP[SEQ[Math.max(0, s.n - 1) % SEQ.length]], rate: 60 };
+    if (s.phase === 'wind') return { p: SP.finWind, rate: 40 };
+    if (s.phase === 'fin') return { p: SP.fin, rate: 45 };
+    return { p: NP.crouch, rate: 30 };
+  },
+  aiWhen: (f, foe, d) => d < 11,
+};
+
 // ---------------- Knight ----------------
 const KP = {
   bash: pose({ bodyY: 0.84, pitch: 0.45, headX: -0.35, twist: -0.4, aLx: -1.55, aLz: -0.25, eL: -0.35, aRx: 0.5, aRz: 0.4, eR: -0.6,
@@ -390,7 +459,7 @@ const judgment = {
   aiWhen: (f, foe, d) => d < 12,
 };
 
-export const ABILITIES = { pound, grab, rage, kunai, step, cuts, bash, whirl, judgment };
+export const ABILITIES = { pound, grab, rage, kunai, step, cuts, strikes, bash, whirl, judgment };
 
 // ---------------- projectiles (kunai) ----------------
 // The thrower's game owns its projectiles and decides hits; the other screen only shows them.

@@ -5,7 +5,7 @@ import { CineCam, CAM_PRESETS } from './camera.js';
 import { Input } from './input.js';
 import { FX, Sfx, Trail } from './fx.js';
 import { AI, DIFFICULTY } from './ai.js';
-import { CLASSES, CLASS_IDS, classOf } from './classes.js';
+import { CLASSES, CLASS_IDS, loadout, weaponIds } from './classes.js';
 import { ABILITIES, Projectiles } from './abilities.js';
 import { Layout } from './layout.js';
 import { Net, SnapBuffer, cleanCode, friendly, onlineBlockedHere, GITHUB_URL } from './net.js';
@@ -14,13 +14,18 @@ const $ = (id) => document.getElementById(id);
 const BLUE = 0x2f5bd8, RED = 0xd23a2f, INK = 0x15171f;
 
 // ---------- settings (remembered on this device) ----------
-const settings = { cam: 'normal', shake: 'on', opp: 'fight', diff: 'normal', sound: 'on', quality: 'high', cls: 'brawler', foeCls: 'random' };
+const settings = { cam: 'normal', shake: 'on', opp: 'fight', diff: 'normal', sound: 'on', quality: 'high', cls: 'brawler', foeCls: 'random', wpn: {} };
 try {
   const saved = JSON.parse(localStorage.getItem('sf-settings') || '{}');
   delete saved.dummy; // replaced by "opp" in prototype 2
   Object.assign(settings, saved);
 } catch (e) { /* storage unavailable */ }
+if (!settings.wpn || typeof settings.wpn !== 'object') settings.wpn = {};
 const saveSettings = () => { try { localStorage.setItem('sf-settings', JSON.stringify(settings)); } catch (e) { /* ignore */ } };
+// my class with my chosen weapon for it (classes without weapon choices ignore the weapon)
+const myWeapon = (id = settings.cls) => settings.wpn[id];
+const myLoadout = () => loadout(settings.cls, myWeapon());
+const randomOf = (a) => a[(Math.random() * a.length) | 0];
 
 // ---------- online state ----------
 let net = null; // the current match connection, or null when playing solo
@@ -47,8 +52,8 @@ const world = new World();
 buildArena(scene, world);
 const fx = new FX(scene, world);
 const sfx = new Sfx();
-const player = new Fighter(scene, { color: BLUE, accent: INK, cls: classOf(settings.cls) });
-const foe = new Fighter(scene, { color: RED, accent: INK, cls: CLASSES.brawler });
+const player = new Fighter(scene, { color: BLUE, accent: INK, cls: myLoadout() });
+const foe = new Fighter(scene, { color: RED, accent: INK, cls: loadout('brawler') });
 player.onGhost = foe.onGhost = (f) => fx.ghost(f);
 player.trail = new Trail(scene); foe.trail = new Trail(scene);
 const shots = new Projectiles(scene, world);
@@ -58,7 +63,7 @@ const ai = new AI(foe, player);
 const layout = new Layout();
 input.stickZone = (x, y) => layout.inStickZone(x, y);
 input.onStickRest = () => layout.restStick();
-let foeClsOnline = 'brawler';
+let foeOnline = { c: 'brawler', w: null }; // my friend's class and weapon
 
 // host is blue, guest is red, on both screens
 function setColors(guest) {
@@ -157,12 +162,17 @@ function drawMode() {
 }
 
 function resetPositions() {
-  if (player.cls.id !== settings.cls) { player.setClass(classOf(settings.cls)); labelSkills(); }
+  const mine = myLoadout();
+  if (player.cls.key !== mine.key) { player.setClass(mine); labelSkills(); }
   if (online.on) {
-    if (foe.cls.id !== foeClsOnline) foe.setClass(classOf(foeClsOnline));
+    const fl = loadout(foeOnline.c, foeOnline.w);
+    if (foe.cls.key !== fl.key) foe.setClass(fl);
   } else {
-    const want = settings.foeCls === 'random' ? CLASS_IDS[(Math.random() * CLASS_IDS.length) | 0] : settings.foeCls;
-    if (foe.cls.id !== want) foe.setClass(classOf(want));
+    // Red's class (and, for classes with a choice, a random weapon)
+    const want = settings.foeCls === 'random' ? randomOf(CLASS_IDS) : settings.foeCls;
+    const ws = weaponIds(want);
+    const fl = loadout(want, ws.length ? randomOf(ws) : null);
+    if (foe.cls.key !== fl.key) foe.setClass(fl);
   }
   if (online.on) {
     // symmetrical spawns facing each other: host at +z, guest at -z
@@ -193,7 +203,7 @@ function startRound() {
 
 // ---------- effects shared by solo and online ----------
 function fxHit(target, m, x, y, z, dx, dz, mine) {
-  game.hitstop = m.launch ? 0.12 : 0.065;
+  game.hitstop = m.hs ?? (m.launch ? 0.12 : 0.065);
   cam.addTrauma(m.shake * (mine ? 1 : 1.2));
   fx.ring(x, y, z, m.launch ? 1.6 : 1);
   fx.splash(x, y, z, dx, dz, INK, m.launch ? 12 : 5, m.launch ? 1.3 : 0.9);
@@ -406,9 +416,8 @@ function knockout(f) {
 function onNetMsg(m) {
   if (!m || typeof m !== 'object') return;
   switch (m.t) {
-    case 'cls': // my friend's class
-      foeClsOnline = CLASSES[m.c] ? m.c : 'brawler';
-      foe.setClass(classOf(foeClsOnline));
+    case 'cls': // my friend's class and weapon
+      setFoeOnline(m.c, m.w);
       break;
     case 'grab': { // my friend grabbed me: get held where they say, unless I'm dodging
       const p = Array.isArray(m.p) ? m.p.map((v) => +v || 0) : null;
@@ -416,7 +425,7 @@ function onNetMsg(m) {
       break;
     }
     case 'hello': // guest says hi; host sends the match setup
-      if (typeof m.c === 'string' && CLASSES[m.c]) { foeClsOnline = m.c; foe.setClass(classOf(m.c)); }
+      if (typeof m.c === 'string' && CLASSES[m.c]) setFoeOnline(m.c, m.w);
       if (online.host) {
         net.send({ t: 'round', n: round.n, practice: online.practice, wins: [0, 0] });
         startRound();
@@ -606,6 +615,8 @@ menuEl.addEventListener('click', (e) => {
     settings[b.dataset.set] = b.dataset.val; saveSettings(); applySettings();
     if (b.dataset.set === 'cls') pickClass(b.dataset.val);
   }
+  const wb = e.target.closest('[data-wpn]');
+  if (wb) pickWeapon(wb.dataset.wpn, wb.dataset.val);
   if (e.target.closest('#editLayout')) {
     menuEl.hidden = true;
     layout.enter();
@@ -714,8 +725,8 @@ function beginOnline(asHost) {
   input.enabled = true;
   resetPositions();
   drawMode();
-  net.send({ t: 'cls', c: settings.cls });
-  if (!asHost) net.send({ t: 'hello', v: 4, c: settings.cls });
+  net.send({ t: 'cls', c: settings.cls, w: myWeapon() || null });
+  if (!asHost) net.send({ t: 'hello', v: 4, c: settings.cls, w: myWeapon() || null });
   callout('Connected!', '#15171f', true);
 }
 
@@ -741,22 +752,61 @@ function endOnline(message) {
 addEventListener('pagehide', () => { if (net) net.close(); });
 
 // ---------- class picker ----------
+// Each class is a card; classes with a weapon choice get a small toggle under the card.
 const classesEl = $('classes');
-classesEl.innerHTML = CLASS_IDS.map((id) => {
-  const c = CLASSES[id];
-  const bars = Object.entries(c.stats).map(([k, v]) => `<span class="stat"><small>${k}</small><i><b style="width:${Math.round(v * 100)}%"></b></i></span>`).join('');
-  return `<button class="clsCard" data-cls="${id}" aria-pressed="false"><strong>${c.name}</strong><span class="blurb">${c.blurb}</span><span class="stats">${bars}</span></button>`;
-}).join('');
+function renderClasses() {
+  classesEl.innerHTML = CLASS_IDS.map((id) => {
+    const c = loadout(id, myWeapon(id));
+    const bars = Object.entries(c.stats).map(([k, v]) => `<span class="stat"><small>${k}</small><i><b style="width:${Math.round(v * 100)}%"></b></i></span>`).join('');
+    const ws = weaponIds(id);
+    const toggle = ws.length ? `<div class="seg wpn" role="group" aria-label="${c.name} weapon">${ws.map((w) =>
+      `<button data-wpn="${id}" data-val="${w}" aria-pressed="${w === c.weapon}">${CLASSES[id].weapons[w].name}</button>`).join('')}</div>` : '';
+    return `<div class="clsWrap"><button class="clsCard" data-cls="${id}" aria-pressed="${id === settings.cls}"><strong>${c.name}</strong><span class="blurb">${c.blurb}</span><span class="stats">${bars}</span></button>${toggle}</div>`;
+  }).join('');
+}
+// the same weapon choices in settings, one row per class that has them
+const wpnRows = $('wpnRows');
+wpnRows.innerHTML = CLASS_IDS.filter((id) => weaponIds(id).length).map((id) =>
+  `<div class="setting"><span>${CLASSES[id].name} weapon</span><div class="seg">${weaponIds(id).map((w) =>
+    `<button data-wpn="${id}" data-val="${w}">${CLASSES[id].weapons[w].name}</button>`).join('')}</div></div>`).join('');
+function drawWeaponButtons() {
+  for (const b of wpnRows.querySelectorAll('[data-wpn]')) {
+    b.setAttribute('aria-pressed', String(loadout(b.dataset.wpn, myWeapon(b.dataset.wpn)).weapon === b.dataset.val));
+  }
+}
+// put my current class + weapon on my fighter (mid-match too: health keeps its share)
+function applyMine() {
+  const mine = myLoadout();
+  if (player.cls.key !== mine.key) { player.setClass(mine); labelSkills(); }
+  if (online.on && net) net.send({ t: 'cls', c: settings.cls, w: myWeapon() || null });
+}
 function pickClass(id) {
   if (!CLASSES[id]) return;
   settings.cls = id; saveSettings();
   for (const b of classesEl.querySelectorAll('[data-cls]')) b.setAttribute('aria-pressed', String(b.dataset.cls === id));
   for (const b of document.querySelectorAll('[data-set="cls"]')) b.setAttribute('aria-pressed', String(b.dataset.val === id));
-  // mid-match: switch right away (health keeps its share)
-  if (player.cls.id !== id) { player.setClass(classOf(id)); labelSkills(); }
-  if (online.on && net) net.send({ t: 'cls', c: id });
+  applyMine();
 }
-classesEl.addEventListener('click', (e) => { const b = e.target.closest('[data-cls]'); if (b) pickClass(b.dataset.cls); });
+function pickWeapon(id, w) {
+  if (!CLASSES[id] || !weaponIds(id).includes(w)) return;
+  settings.wpn = { ...settings.wpn, [id]: w }; saveSettings();
+  renderClasses();
+  drawWeaponButtons();
+  if (id === settings.cls) applyMine();
+}
+function setFoeOnline(c, w) {
+  foeOnline = { c: CLASSES[c] ? c : 'brawler', w: typeof w === 'string' ? w : null };
+  const fl = loadout(foeOnline.c, foeOnline.w);
+  if (foe.cls.key !== fl.key) foe.setClass(fl);
+}
+classesEl.addEventListener('click', (e) => {
+  const w = e.target.closest('[data-wpn]');
+  if (w) { pickWeapon(w.dataset.wpn, w.dataset.val); return; }
+  const b = e.target.closest('[data-cls]');
+  if (b) pickClass(b.dataset.cls);
+});
+renderClasses();
+drawWeaponButtons();
 pickClass(settings.cls);
 labelSkills();
 layout.onDone = () => { menuEl.hidden = false; };
@@ -879,4 +929,4 @@ function frame(now) {
   if (fpsAcc > 0.5) { fpsEl.textContent = `${Math.round(fpsN / fpsAcc)} fps`; fpsAcc = 0; fpsN = 0; }
 }
 requestAnimationFrame(frame);
-window.__sf = { player, foe, dummy: foe, cam, game, input, ai, round, settings, online, layout, shots, CLASSES, get net() { return net; } };
+window.__sf = { player, foe, dummy: foe, cam, game, input, ai, round, settings, online, layout, shots, CLASSES, pickWeapon, pickClass, get net() { return net; } };

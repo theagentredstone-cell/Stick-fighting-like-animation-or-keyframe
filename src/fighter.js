@@ -183,6 +183,19 @@ export class Fighter {
       blade(0.88, 0.07, 0.14, -0.35);
       for (const t of this.tails) { t.userData.mesh.scale.set(1, 1.9, 1); t.userData.mesh.position.y = -0.17 * 1.9; }
     }
+    if (kind === 'karate') {
+      // unarmed: bare hands, long headband tails and a black belt with two short ends
+      hand(0.075, this.mat);
+      for (const t of this.tails) { t.userData.mesh.scale.set(1, 1.9, 1); t.userData.mesh.position.y = -0.17 * 1.9; }
+      const belt = inked('belt', () => new THREE.TorusGeometry(0.1, 0.032, 6, 18), 'beltO', () => new THREE.TorusGeometry(0.1, 0.032 + OUT, 6, 18), DARK);
+      belt.rotation.x = Math.PI / 2; belt.position.y = 0.05;
+      add(this.torso, belt);
+      for (const sx of [-1, 1]) {
+        const end = new THREE.Mesh(geo('beltEnd', () => new THREE.CapsuleGeometry(0.022, 0.16, 2, 6)), DARK);
+        end.position.set(sx * 0.045, -0.04, 0.12); end.rotation.z = sx * 0.25;
+        add(this.torso, end);
+      }
+    }
     if (kind === 'sword') {
       hand(0.075, this.mat);
       blade(1.0, 0.11, 0.3, -0.3);
